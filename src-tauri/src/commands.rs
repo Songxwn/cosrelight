@@ -362,6 +362,23 @@ fn ensure_before_preview(state: &AppState, photo: &Photo) -> Result<(), String> 
     save_preview_pair(&state.previews_dir, &photo.id, "before", &img)
 }
 
+/// Regenerate the result previews from the exported file if they were removed.
+fn ensure_after_preview(state: &AppState, photo: &Photo) -> Result<(), String> {
+    let files = preview_files(&state.previews_dir, &photo.id);
+    if files.after_full.is_file() && files.after_thumb.is_file() {
+        return Ok(());
+    }
+    let Some(output_path) = photo.output_path.as_deref() else {
+        return Ok(());
+    };
+    let path = Path::new(output_path);
+    if !path.is_file() {
+        return Err("成片文件不存在，可能已被移动或删除。".to_string());
+    }
+    let img = load_normalized(path)?;
+    save_preview_pair(&state.previews_dir, &photo.id, "after", &img)
+}
+
 #[tauri::command]
 pub async fn get_photo_preview(
     id: String,
@@ -376,6 +393,11 @@ pub async fn get_photo_preview(
             .ok_or_else(|| "照片不在队列中，可能已被移除。".to_string())?
     };
     ensure_before_preview(&state, &photo)?;
+    if photo.output_path.is_some() {
+        // Best-effort: an absent exported file only hides the "after" preview,
+        // the original preview and retouch flow still work.
+        let _ = ensure_after_preview(&state, &photo);
+    }
     let files = preview_files(&state.previews_dir, &photo.id);
     let before_bytes = fs::read(&files.before_full).map_err(|e| format!("无法读取原图预览: {e}"))?;
     let before = data_url_jpeg(&before_bytes);

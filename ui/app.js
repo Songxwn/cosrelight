@@ -1,0 +1,2236 @@
+/* ==========================================================================
+   CosRelight 漫修 — frontend controller (vanilla JS, no build step)
+   ========================================================================== */
+(() => {
+  "use strict";
+
+  const CANCELLED_MARKER = "__COSRELIGHT_CANCELLED__";
+  const MAX_PROMPT = 800;
+  const ASPECTS = [
+    { id: "original", label: "原幅" },
+    { id: "4:5", label: "4:5" },
+    { id: "3:4", label: "3:4" },
+    { id: "1:1", label: "1:1" },
+    { id: "16:9", label: "16:9" },
+    { id: "9:16", label: "9:16" },
+  ];
+  const FOCUS_OPTIONS = [
+    { id: "center", label: "居中" },
+    { id: "top", label: "偏上" },
+    { id: "bottom", label: "偏下" },
+  ];
+  const QUICK_PROMPTS = [
+    { label: "提亮脸部", text: "把脸和颈部从暗处自然提亮，肤色与双手统一，保留原有妆感与真实肤质。" },
+    { label: "压暗灯牌", text: "压暗背景里抢眼的灯牌与顶灯反光，让脸成为第一视觉焦点。" },
+    { label: "去掉路人", text: "移除背景中的路人与杂物，保持场馆透视和现场氛围自然。" },
+    { label: "保留道具", text: "完整保留法杖、武器、发饰等道具的轮廓、纹样与握持关系。" },
+    { label: "清理飞丝", text: "只清理破坏轮廓的零散飞丝，保留假发蓬松度与自然碎发。" },
+  ];
+  const EXPORT_SIZES = [
+    { id: "native", label: "模型原尺寸（推荐）" },
+    { id: "original", label: "匹配原图像素" },
+    { id: "2k", label: "2K 长边 · 2048" },
+    { id: "3k", label: "3K 长边 · 3072" },
+  ];
+  const DEFAULT_MODELS = [
+    "gpt-image-1",
+    "gemini-2.5-flash-image",
+    "qwen-image-edit",
+    "flux-kontext-pro",
+    "doubao-seededit-3.0-i2i",
+    "seedream-4.0",
+  ];
+  const PROTOCOL_HELP = {
+    auto: "自动推荐：gpt-image / qwen / seedream / flux 等走 Images API；gemini / nano-banana 等走 Chat 兼容；仅在端点或协议不匹配时回退一次。",
+    images: "Images API：POST /v1/images/edits，以 multipart 上传原片、提示词和尺寸；兼容 b64_json 与图片 URL 两种返回。适合 gpt-image-1、Qwen-Image-Edit、SeedEdit、Flux Kontext 等。",
+    chat: "Chat 兼容：POST /v1/chat/completions，将图片以 data URL 放入 messages，并从 message.images 或 content 中取回生成的图片。适合 Gemini 图像模型与 New API 兼容中转。",
+  };
+
+  const ICONS = {
+    sparkles:
+      '<path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7L12 3.5z"/><path d="M18.8 15.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/>',
+    feather:
+      '<path d="M20.2 3.8c-3.5-.4-8.2 1.1-11.1 4-2.3 2.3-3.2 5.4-2.6 8.2L3 19.5 4.5 21l3.5-3.5c2.8.6 5.9-.3 8.2-2.6 2.9-2.9 4.4-7.6 4-11.1z"/><path d="M16 8l-7.5 7.5"/><path d="M9.5 14.5h4.5"/>',
+    users:
+      '<circle cx="9" cy="8" r="3.2"/><path d="M2.8 20c.4-3.2 2.8-5.2 6.2-5.2s5.8 2 6.2 5.2"/><circle cx="17" cy="9" r="2.4"/><path d="M16.2 14.8c2.8-.2 4.7 1.4 5.1 4.2"/>',
+    moon:
+      '<path d="M20.2 14.2A8.3 8.3 0 019.8 3.8a6.9 6.9 0 1010.4 10.4z"/><path d="M17 4.2l.5 1.3 1.3.5-1.3.5L17 7.8l-.5-1.3-1.3-.5 1.3-.5.5-1.3z"/>',
+    check: '<path d="M4.5 12.5l5 5 10-11"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    alert:
+      '<path d="M12 3.8L2.8 19.5h18.4L12 3.8z"/><path d="M12 9.5v4.6"/><circle cx="12" cy="16.8" r=".7" fill="currentColor" stroke="none"/>',
+    info:
+      '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".8" fill="currentColor" stroke="none"/>',
+    shield:
+      '<path d="M12 3l7 2.8v5.7c0 4.4-2.8 7.9-7 9.5-4.2-1.6-7-5.1-7-9.5V5.8L12 3z"/><path d="M8.8 12l2.2 2.2 4.3-4.5"/>',
+    target:
+      '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+    ban: '<circle cx="12" cy="12" r="9"/><path d="M5.8 5.8l12.4 12.4"/>',
+    folder:
+      '<path d="M3.5 7.5A2 2 0 015.5 5.5h4l2 2.2h7a2 2 0 012 2v8.3a2 2 0 01-2 2h-13a2 2 0 01-2-2V7.5z"/>',
+    folderOpen:
+      '<path d="M3.5 8V6.5a2 2 0 012-2h4l2 2.2h6.5a2 2 0 012 2V10"/><path d="M4.2 10.5h16.3a1 1 0 01.95 1.3l-1.8 6.6a2 2 0 01-1.93 1.45H5.6a2 2 0 01-2-2V10.5z"/>',
+    settings:
+      '<circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1.03 1.56V21a2 2 0 11-4 0v-.09A1.7 1.7 0 009 19.36a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004.64 15a1.7 1.7 0 00-1.56-1.03H3a2 2 0 110-4h.09A1.7 1.7 0 004.64 9a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 009 4.64a1.7 1.7 0 001.03-1.56V3a2 2 0 114 0v.09A1.7 1.7 0 0015 4.64a1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0019.36 9c.25.6.82 1.01 1.47 1.03H21a2 2 0 110 4h-.09a1.7 1.7 0 00-1.51.97z"/>',
+    cloudCheck:
+      '<path d="M7 18.5h9.6a4.2 4.2 0 00.8-8.32A6 6 0 005.9 9.9 4.4 4.4 0 007 18.5z"/><path d="M9.2 13.8l2 2 3.6-3.9"/>',
+    cloudOff:
+      '<path d="M6.5 18.5h10.2a4.1 4.1 0 001.2-8M5.6 10.2A4.4 4.4 0 007 18.5"/><path d="M3 3l18 18"/><path d="M9.5 5.3A6 6 0 0118.6 9"/>',
+    layers:
+      '<path d="M12 3.5l9 4.7-9 4.7-9-4.7 9-4.7z"/><path d="M3 12.2l9 4.7 9-4.7"/><path d="M3 16.2l9 4.7 9-4.7"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash:
+      '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7"/><path d="M10 11v5M14 11v5"/>',
+    fileText:
+      '<path d="M6 3.5h8l4 4V20.5H6V3.5z"/><path d="M14 3.5v4h4"/><path d="M9 12h6M9 15.5h6"/>',
+    image:
+      '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="8.8" cy="9.6" r="1.5"/><path d="M4.5 17l4.6-4.4 3.4 3.2 2.7-2.5 4.3 4"/>',
+    zap: '<path d="M13.2 2.8L4.8 13.5h6.3l-.9 7.7 8.9-11h-6.6l.7-7.4z"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.3 2"/>',
+    wand:
+      '<path d="M4.5 19.5l10.2-10.2"/><path d="M13.2 5.2l5.6 5.6"/><path d="M18.5 3.2l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6.6-1.7z"/><path d="M6.5 4.5l.4 1.2 1.2.4-1.2.4-.4 1.2-.4-1.2-1.2-.4 1.2-.4.4-1.2z"/>',
+    chevrons: '<path d="M8.5 8l-4 4 4 4M15.5 8l4 4-4 4"/>',
+    chevronRight: '<path d="M9 5l7 7-7 7"/>',
+    chevronDown: '<path d="M5 9l7 7 7-7"/>',
+    compare:
+      '<rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M12 5v14"/><path d="M6.8 9.5l-2 2.5 2 2.5M17.2 9.5l2 2.5-2 2.5"/>',
+    eye: '<path d="M2.5 12S6 5.05 12 5.05 21.5 12 21.5 12 18 18.95 12 18.95 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff:
+      '<path d="M3 3l18 18"/><path d="M10.6 5.3A9.6 9.6 0 0112 5.05c6 0 9.5 6.95 9.5 6.95a17.7 17.7 0 01-2.8 3.8M6.4 7.2A17.5 17.5 0 002.5 12s3.5 6.95 9.5 6.95c1.1 0 2.2-.2 3.2-.55"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+    key: '<circle cx="8" cy="15.5" r="4"/><path d="M11 12.6l8.5-8.5M16.2 7.4l2.4 2.4M13.8 9.8l2 2"/>',
+    refresh:
+      '<path d="M20 11a8 8 0 00-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0014.5 4.5L20 16"/><path d="M20 20v-4h-4"/>',
+    grid:
+      '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+    bookOpen:
+      '<path d="M12 6.2C10 4.6 7.4 4.2 4 4.5v14c3.4-.3 6 .1 8 1.7 2-1.6 4.6-2 8-1.7v-14c-3.4-.3-6 .1-8 1.7z"/><path d="M12 6.2v14"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/>',
+    palette:
+      '<path d="M12 3.2a8.8 8.8 0 000 17.6c1.2 0 2-.8 2-1.8 0-.9-.5-1.4-.5-2.1 0-1.1.8-1.8 2-1.8h2.2c1.8 0 3.1-1.4 3.1-3.4 0-4.6-3.8-8.5-8.8-8.5z"/><circle cx="7.8" cy="11.2" r="1"/><circle cx="10.3" cy="7.6" r="1"/><circle cx="14.4" cy="7.6" r="1"/><circle cx="16.8" cy="10.8" r="1"/>',
+    star: '<path d="M12 3.2l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7L12 3.2z"/>',
+    lightbulb: '<path d="M9 18h6M10 21h4"/><path d="M8.2 14.8a6.2 6.2 0 116.6.1c-.8.6-1.3 1.2-1.3 2.1h-4c0-.9-.5-1.5-1.3-2.2z"/>',
+    crop: '<path d="M6.5 2.5v15h15"/><path d="M2.5 6.5h15v15"/>',
+    download: '<path d="M12 3.5v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 19.5h16"/>',
+  };
+
+  const LOGO_STAR =
+    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M22.2 8.5C23.4 17.2 26.3 20.2 34.9 21.5C26.3 22.8 23.4 25.8 22.2 34.5C21 25.8 18.1 22.8 9.5 21.5C18.1 20.2 21 17.2 22.2 8.5Z" fill="#fff" stroke="none"/><path d="M37.5 9.5C38.1 13.4 39.4 14.7 43.2 15.3C39.4 15.9 38.1 17.2 37.5 21.1C36.9 17.2 35.6 15.9 31.8 15.3C35.6 14.7 36.9 13.4 37.5 9.5Z" fill="#a9fff4" stroke="none"/></svg>';
+
+  const tauriCore = window.__TAURI__ && window.__TAURI__.core;
+  const IS_MOCK = !(tauriCore && typeof tauriCore.invoke === "function") && !!(window.__cosrelightMock && window.__cosrelightMock.invoke);
+  const invoke = tauriCore && typeof tauriCore.invoke === "function" ? tauriCore.invoke.bind(tauriCore) : window.__cosrelightMock.invoke;
+
+  function icon(name, cls = "") {
+    return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.sparkles}</svg>`;
+  }
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+
+  function $(selector, root = document) {
+    return root.querySelector(selector);
+  }
+
+  function $$(selector, root = document) {
+    return Array.from(root.querySelectorAll(selector));
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function truncate(text, max) {
+    const chars = Array.from(String(text == null ? "" : text));
+    return chars.length > max ? `${chars.slice(0, max).join("")}…` : chars.join("");
+  }
+
+  function normalizeError(error) {
+    if (error == null) return "未知错误";
+    if (typeof error === "string") return error;
+    if (error.message) return String(error.message);
+    try {
+      return JSON.stringify(error);
+    } catch (_) {
+      return String(error);
+    }
+  }
+
+  function normUrlBase(raw) {
+    let base = String(raw || "").trim().replace(/\/+$/, "");
+    if (!base) return "";
+    if (!/^https?:\/\//i.test(base)) {
+      const host = base.split("/")[0].split(":")[0].replace(/^\[|\]$/g, "");
+      const local =
+        host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1" || host.startsWith("192.168.") || host.startsWith("10.") || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+      base = `${local ? "http://" : "https://"}${base}`;
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const suffix of ["/images/edits", "/images/generations", "/chat/completions", "/models"]) {
+        const lower = base.toLowerCase();
+        if (lower.endsWith(suffix)) {
+          const cut = base.slice(0, base.length - suffix.length).replace(/\/+$/, "");
+          if (/\/v1$/i.test(cut)) {
+            base = cut;
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return base.replace(/\/+$/, "");
+  }
+
+  function previewApiRoot(raw) {
+    const base = normUrlBase(raw);
+    if (!base) return "";
+    return /\/v1$/i.test(base) ? base : `${base}/v1`;
+  }
+
+  function apiHost() {
+    const raw = String((state.settings && state.settings.baseUrl) || "");
+    try {
+      return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).host;
+    } catch (_) {
+      return raw.replace(/^https?:\/\//i, "").split("/")[0];
+    }
+  }
+
+  function storageGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (_) {
+      /* storage can be disabled; the session still works */
+    }
+  }
+
+  function readStoredModels() {
+    try {
+      const value = JSON.parse(storageGet("cosrelight.models") || "[]");
+      return Array.isArray(value) ? value.filter((x) => typeof x === "string") : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  const initialSync = storageGet("cosrelight.syncAll");
+
+  const state = {
+    version: "0.1.0",
+    settings: null,
+    presets: [],
+    photos: [],
+    activeId: null,
+    nav: "studio",
+    previewCache: new Map(),
+    previewLoading: new Map(),
+    previewSeq: new Map(),
+    compareMode: "before",
+    split: 50,
+    syncAll: initialSync !== "0",
+    draftOptions: { presetId: "natural", customPrompt: "", aspect: "original", cropFocus: "center" },
+    fetchedModels: readStoredModels(),
+    batch: idleBatch(),
+    importBusy: false,
+    guideRendered: false,
+    planOpen: false,
+  };
+
+  let modalKind = null;
+  let settingsClearKey = false;
+  let pendingOptionSaves = new Map();
+  let optionSaveTimer = null;
+
+  function idleBatch() {
+    return {
+      running: false,
+      cancelRequested: false,
+      total: 0,
+      done: 0,
+      index: 0,
+      succeeded: 0,
+      failed: 0,
+      currentId: null,
+      currentName: "",
+      startedAt: 0,
+      photoStartedAt: 0,
+      timer: null,
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Small selectors & helpers                                           */
+  /* ------------------------------------------------------------------ */
+
+  function getPhoto(id) {
+    return state.photos.find((p) => p.id === id) || null;
+  }
+
+  function getActivePhoto() {
+    return state.activeId ? getPhoto(state.activeId) : null;
+  }
+
+  function getPreset(id) {
+    return state.presets.find((p) => p.id === id) || state.presets[0] || { id: "natural", name: "自然精修", slug: "natural", en: "", accent: "#6fe3c1", icon: "feather", tagline: "", description: "", goals: [], protects: [], avoids: [] };
+  }
+
+  function pickOptions(photo) {
+    return {
+      presetId: photo.presetId || "natural",
+      customPrompt: photo.customPrompt || "",
+      aspect: photo.aspect || "original",
+      cropFocus: photo.cropFocus || "center",
+    };
+  }
+
+  function currentOptions() {
+    const p = getActivePhoto();
+    return p ? pickOptions(p) : { ...state.draftOptions };
+  }
+
+  function isConfigured() {
+    const s = state.settings;
+    return !!(s && s.baseUrl && s.hasApiKey && s.model);
+  }
+
+  function isLocked() {
+    return state.batch.running;
+  }
+
+  function sizeLabel(id) {
+    const found = EXPORT_SIZES.find((s) => s.id === id);
+    return found ? found.label : "模型原尺寸（推荐）";
+  }
+
+  function exportSummary() {
+    const s = state.settings || {};
+    const format = String(s.exportFormat || "jpg").toUpperCase();
+    const size = sizeLabel(s.exportSize || "native").replace("（推荐）", "");
+    const quality = s.exportFormat === "png" ? "无损" : `JPG 质量 ${s.jpegQuality || 93}`;
+    return `${format} · ${size} · ${quality}`;
+  }
+
+  function formatDuration(ms) {
+    if (!ms && ms !== 0) return "";
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Toasts & modal plumbing                                             */
+  /* ------------------------------------------------------------------ */
+
+  function toast(message, type = "info", title = "") {
+    const root = $("#toastRoot");
+    if (!root) return;
+    const icons = { success: "check", error: "alert", warning: "alert", info: "info" };
+    const titles = { success: "完成", error: "出错了", warning: "注意", info: "提示" };
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.setAttribute("role", type === "error" ? "alert" : "status");
+    el.innerHTML = `<span class="toast-icon">${icon(icons[type] || "info")}</span><div class="toast-content"><strong>${esc(title || titles[type] || "提示")}</strong><p>${esc(message)}</p></div>`;
+    root.appendChild(el);
+    while (root.children.length > 4) root.removeChild(root.firstElementChild);
+    const remove = () => {
+      el.classList.add("leaving");
+      window.setTimeout(() => el.remove(), 220);
+    };
+    el.addEventListener("click", remove);
+    window.setTimeout(remove, type === "error" ? 7200 : 4400);
+  }
+
+  function closeModal() {
+    const root = $("#modalRoot");
+    if (root) root.innerHTML = "";
+    modalKind = null;
+    settingsClearKey = false;
+  }
+
+  function openConfirm({ title, message, sub = "", confirmText = "确认", cancelText = "取消", danger = false, onConfirm }) {
+    const root = $("#modalRoot");
+    if (!root) return;
+    root.innerHTML = `<div class="modal-backdrop" id="confirmBackdrop">
+      <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+        <div class="modal-head">
+          <div><span class="eyebrow">PLEASE CONFIRM</span><h2 id="confirmTitle">${esc(title)}</h2></div>
+          <button class="modal-close" id="confirmCloseBtn" type="button" title="关闭">${icon("x")}</button>
+        </div>
+        <div class="confirm-body">
+          <p>${esc(message)}</p>
+          ${sub ? `<p class="confirm-sub">${esc(sub)}</p>` : ""}
+        </div>
+        <div class="confirm-foot">
+          <button class="btn btn-ghost" id="confirmCancelBtn" type="button">${esc(cancelText)}</button>
+          <button class="btn ${danger ? "btn-danger-solid" : "btn-primary"}" id="confirmOkBtn" type="button">${esc(confirmText)}</button>
+        </div>
+      </div>
+    </div>`;
+    modalKind = "confirm";
+    const backdrop = $("#confirmBackdrop");
+    const close = () => {
+      if (modalKind === "confirm") closeModal();
+    };
+    $("#confirmCloseBtn").addEventListener("click", close);
+    $("#confirmCancelBtn").addEventListener("click", close);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) close();
+    });
+    $("#confirmOkBtn").addEventListener("click", async () => {
+      closeModal();
+      if (typeof onConfirm === "function") await onConfirm();
+    });
+    window.setTimeout(() => $("#confirmCancelBtn")?.focus(), 30);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Navigation                                                          */
+  /* ------------------------------------------------------------------ */
+
+  function setNav(nav) {
+    if (!["studio", "gallery", "guide"].includes(nav)) return;
+    state.nav = nav;
+    $$(".rail-item[data-nav]").forEach((btn) => btn.classList.toggle("active", btn.dataset.nav === nav));
+    $$(".view").forEach((view) => view.classList.toggle("active", view.id === `view-${nav}`));
+    if (nav === "studio") {
+      refreshStudio();
+      window.requestAnimationFrame(fitCompareFrame);
+    } else if (nav === "gallery") {
+      renderGallery();
+    } else if (nav === "guide") {
+      if (!state.guideRendered) renderGuide();
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Topbar + rail                                                       */
+  /* ------------------------------------------------------------------ */
+
+  function renderTopbar() {
+    if (!state.settings) return;
+    const configured = isConfigured();
+    const pill = $("#gatewayPill");
+    pill.className = `gateway-pill ${configured ? "online" : "offline"}`;
+    pill.innerHTML = `${icon(configured ? "cloudCheck" : "cloudOff")}<span>${configured ? `New API · ${esc(apiHost())}` : "New API 未配置"}</span><span class="pill-dot"></span>`;
+    pill.title = configured ? "New API 已配置，点击查看或修改连接设置" : "点击配置 New API 地址、API Key 与模型";
+
+    const outputBtn = $("#outputBtn");
+    outputBtn.innerHTML = `${icon("folder")}<span>成片目录</span>`;
+    outputBtn.title = `打开成片目录：${state.settings.outputDir || ""}`;
+
+    const settingsBtn = $("#settingsBtn");
+    settingsBtn.innerHTML = `${icon("settings")}<span>设置</span>`;
+
+    const count = $("#sessionCount");
+    if (count) count.textContent = `${state.photos.length} 张`;
+    const version = $("#railVersion");
+    if (version) version.textContent = `v${state.version || "0.1.0"}`;
+    updateNavBadges();
+  }
+
+  function updateNavBadges() {
+    const badge = $("#railGalleryBadge");
+    if (!badge) return;
+    const done = state.photos.filter((p) => p.outputPath).length;
+    badge.hidden = done === 0;
+    badge.textContent = done > 99 ? "99+" : String(done);
+  }
+
+  function refreshStudio() {
+    renderStudioToolbar();
+    renderViewer();
+    renderQueue();
+    renderInspector();
+  }
+
+  function renderAll() {
+    renderTopbar();
+    updateNavBadges();
+    if (state.nav === "studio") refreshStudio();
+    else if (state.nav === "gallery") renderGallery();
+    else if (state.nav === "guide" && !state.guideRendered) renderGuide();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Stage toolbar                                                       */
+  /* ------------------------------------------------------------------ */
+
+  function statusChip(p) {
+    if (p.status === "processing") return `<span class="status-chip processing"><span class="chip-spinner"></span>精修中</span>`;
+    if (p.status === "done") return `<span class="status-chip done">${icon("check")}已完成</span>`;
+    if (p.status === "failed") return `<span class="status-chip failed">${icon("alert")}未完成</span>`;
+    return `<span class="status-chip pending">待精修</span>`;
+  }
+
+  function renderStudioToolbar() {
+    const toolbar = $("#stageToolbar");
+    if (!toolbar) return;
+    const p = getActivePhoto();
+    const preset = p ? getPreset(p.presetId) : null;
+    const processing = !!p && p.status === "processing";
+    const canCompare = !!p && !!p.outputPath && !processing;
+    const mode = canCompare ? state.compareMode : "before";
+
+    const meta = p
+      ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
+      : `<span>支持 JPG / PNG / WebP / TIFF · 可多选、可直接拖入窗口</span>`;
+
+    toolbar.innerHTML = `
+      <div class="stage-title">
+        <span class="eyebrow">${icon("sparkles")} RETOUCH STUDIO</span>
+        <div class="stage-name-row">
+          <h1 title="${esc(p ? p.name : "")}">${p ? esc(p.name) : "等待导入原片"}</h1>
+          ${p ? statusChip(p) : ""}
+        </div>
+        <div class="stage-meta">${meta}</div>
+      </div>
+      <div class="stage-actions">
+        ${
+          p
+            ? `<div class="segmented compare-seg" role="group" aria-label="对比模式">
+                <button type="button" data-compare="before" class="${mode === "before" ? "active" : ""}" ${canCompare ? "" : "disabled"}>原图</button>
+                <button type="button" data-compare="split" class="${mode === "split" ? "active" : ""}" ${canCompare ? "" : "disabled"}>对比</button>
+                <button type="button" data-compare="after" class="${mode === "after" ? "active" : ""}" ${canCompare ? "" : "disabled"}>成片</button>
+              </div>`
+            : ""
+        }
+        ${p && p.outputPath ? `<button type="button" class="icon-btn" id="revealOutputBtn" title="在资源管理器中显示成片">${icon("folderOpen")}</button>` : ""}
+      </div>`;
+
+    $$("[data-compare]", toolbar).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!canCompare) return;
+        const next = btn.dataset.compare;
+        state.compareMode = next;
+        state.split = next === "before" ? 0 : next === "after" ? 100 : 50;
+        renderStudioToolbar();
+        renderViewer();
+      });
+    });
+    $("#revealOutputBtn", toolbar)?.addEventListener("click", () => {
+      if (p && p.outputPath) openLocation(p.outputPath);
+    });
+  }
+
+  async function openLocation(path) {
+    try {
+      await invoke("open_file_location", { path });
+    } catch (error) {
+      toast(normalizeError(error), "error");
+    }
+  }
+
+  async function openOutputDir() {
+    try {
+      await invoke("open_output_dir");
+    } catch (error) {
+      toast(normalizeError(error), "error");
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Viewer                                                              */
+  /* ------------------------------------------------------------------ */
+
+  function emptyStateHtml() {
+    return `<div class="empty-state">
+      <div class="hero-art" aria-hidden="true">
+        <span class="hero-ring r0"></span>
+        <span class="hero-ring r1"></span>
+        <span class="hero-ring r2"></span>
+        <div class="hero-core">${LOGO_STAR}</div>
+        <span class="hero-tag t1">${icon("feather")} 自然精修</span>
+        <span class="hero-tag t2">${icon("sparkles")} 高P 成片</span>
+        <span class="hero-tag t3">${icon("users")} 漫展净场</span>
+        <span class="hero-tag t4">${icon("moon")} 氛围写真</span>
+      </div>
+      <div class="empty-eyebrow">STEP 01 · 导入漫展原片</div>
+      <h2>把漫展场照，<br /><em>交给光与细节。</em></h2>
+      <p>批量导入原片，选一套方案，CosRelight 会把「提亮脸、守住神态、净场、成片交付」串成一条自动流水线。原片不被修改，成片自动另存。</p>
+      <div class="empty-actions">
+        <button class="btn btn-primary btn-lg" id="emptyImportBtn" type="button" data-import-trigger ${state.importBusy ? "disabled" : ""}>${icon("plus")} 选择原片</button>
+        <button class="btn btn-ghost btn-lg" id="emptyGuideBtn" type="button">${icon("bookOpen")} 看看怎么用</button>
+      </div>
+      <div class="empty-feats">
+        <span>${icon("shield")} 保留本人神态与结构</span>
+        <span>${icon("palette")} 四套精修方案</span>
+        <span>${icon("cloudCheck")} New API 模型直连</span>
+        <span>${icon("layers")} 批量队列 + 对照验收</span>
+      </div>
+    </div>`;
+  }
+
+  function bindEmptyState() {
+    $("#emptyImportBtn")?.addEventListener("click", handleImport);
+    $("#emptyGuideBtn")?.addEventListener("click", () => setNav("guide"));
+  }
+
+  function renderViewer() {
+    const viewer = $("#viewer");
+    if (!viewer) return;
+    const p = getActivePhoto();
+    if (!p) {
+      viewer.innerHTML = emptyStateHtml();
+      bindEmptyState();
+      return;
+    }
+
+    const preview = state.previewCache.get(p.id);
+    const processing = p.status === "processing";
+    if (!preview || !preview.before) {
+      viewer.innerHTML = `<div class="viewer-canvas"><div class="viewer-loading"><div class="spinner"></div><span>正在准备预览…</span></div></div>`;
+      return;
+    }
+
+    const hasAfter = !!preview.after && !!p.outputPath;
+    let mode = state.compareMode;
+    if (processing || !hasAfter) mode = "before";
+    if (mode === "after" && !preview.after) mode = "before";
+
+    let canvas = "";
+    if (mode === "split") {
+      const tag = p.aspect && p.aspect !== "original" ? "原图 · 同裁剪" : "原图";
+      canvas = `<div class="viewer-canvas">
+        <div class="compare-frame" id="compareFrame" style="--split:${clamp(state.split, 0, 100)}%">
+          <img class="compare-layer after" id="compareAfterImg" src="${preview.after}" alt="成片" draggable="false" />
+          <img class="compare-layer before" src="${preview.before}" alt="原图" draggable="false" />
+          <div class="compare-handle"><span class="handle-knob">${icon("chevrons")}</span></div>
+          <span class="compare-tag left" id="compareTagLeft">${tag}</span>
+          <span class="compare-tag right" id="compareTagRight">成片</span>
+        </div>
+      </div>
+      <div class="viewer-compare-hint">拖动中线对比 · 双击复位</div>`;
+    } else {
+      const isAfter = mode === "after";
+      const src = isAfter ? preview.after : preview.before;
+      let badge;
+      if (processing) badge = `${icon("wand")} 正在精修 · ${esc(getPreset(p.presetId).name)}`;
+      else if (isAfter) badge = `${icon("sparkles")} 成片${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}`;
+      else badge = `${icon("image")} 原图${p.aspect && p.aspect !== "original" ? " · 同裁剪" : ""}${hasAfter ? "" : " · 未精修"}`;
+      canvas = `<div class="viewer-canvas">
+        <div class="single-frame">
+          <img src="${src}" alt="${isAfter ? "成片" : "原图"}" draggable="false" />
+          <span class="frame-badge ${isAfter ? "after" : ""}">${badge}</span>
+        </div>
+      </div>`;
+    }
+
+    let overlays = "";
+    if (processing) {
+      const elapsed = Math.max(0, (Date.now() - (state.batch.photoStartedAt || Date.now())) / 1000).toFixed(1);
+      const progressText = state.batch.running && state.batch.total > 1 ? `第 ${state.batch.index || 1} / ${state.batch.total} 张 · ${esc(truncate(p.name, 22))}` : "AI 正在理解光线、妆造与保护点";
+      overlays += `<div class="processing-overlay">
+        <div class="processing-card">
+          <div class="proc-spinner"></div>
+          <div class="proc-text">
+            <strong>正在精修 · ${esc(getPreset(p.presetId).name)}</strong>
+            <span>${progressText} · 已用时 <b id="procElapsed">${elapsed}s</b></span>
+          </div>
+          <button class="btn btn-small btn-danger-ghost" id="viewerStopBtn" type="button" data-stop-batch ${state.batch.cancelRequested ? "disabled" : ""}>${icon("stop")} ${state.batch.cancelRequested ? "正在停止…" : "停止"}</button>
+        </div>
+      </div>`;
+    } else if (p.status === "failed" && p.error) {
+      overlays += `<div class="viewer-error">
+        <div class="ve-icon">${icon("alert")}</div>
+        <div><strong>本次精修未完成</strong><p>${esc(p.error)}</p></div>
+        <button class="btn btn-small btn-ghost" id="retryBtn" type="button" ${state.batch.running ? "disabled" : ""}>${icon("refresh")} 重试</button>
+      </div>`;
+    }
+
+    viewer.innerHTML = canvas + overlays;
+    $("#viewerStopBtn", viewer)?.addEventListener("click", requestStopBatch);
+    $("#retryBtn", viewer)?.addEventListener("click", () => {
+      if (!state.batch.running) runBatch(true);
+    });
+    if (mode === "split") bindCompare();
+  }
+
+  function bindCompare() {
+    const frame = $("#compareFrame");
+    if (!frame) return;
+    const leftTag = $("#compareTagLeft");
+    const rightTag = $("#compareTagRight");
+    const applySplit = (value) => {
+      const split = clamp(value, 0, 100);
+      state.split = split;
+      frame.style.setProperty("--split", `${split}%`);
+      leftTag?.classList.toggle("hide", split < 14);
+      rightTag?.classList.toggle("hide", split > 86);
+    };
+    applySplit(state.split);
+
+    let dragging = false;
+    const updateFromEvent = (event) => {
+      const rect = frame.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      applySplit(((event.clientX - rect.left) / rect.width) * 100);
+    };
+    frame.addEventListener("pointerdown", (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      dragging = true;
+      try {
+        frame.setPointerCapture(event.pointerId);
+      } catch (_) {
+        /* ignore */
+      }
+      updateFromEvent(event);
+      event.preventDefault();
+    });
+    frame.addEventListener("pointermove", (event) => {
+      if (dragging) updateFromEvent(event);
+    });
+    const endDrag = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      try {
+        frame.releasePointerCapture(event.pointerId);
+      } catch (_) {
+        /* ignore */
+      }
+    };
+    frame.addEventListener("pointerup", endDrag);
+    frame.addEventListener("pointercancel", endDrag);
+    frame.addEventListener("dblclick", () => applySplit(50));
+
+    const afterImg = $("#compareAfterImg", frame);
+    const fit = () => fitCompareFrame();
+    if (afterImg) {
+      if (afterImg.complete && afterImg.naturalWidth > 0) window.requestAnimationFrame(fit);
+      else afterImg.addEventListener("load", fit, { once: true });
+    }
+    window.requestAnimationFrame(fit);
+  }
+
+  function fitCompareFrame() {
+    const frame = $("#compareFrame");
+    if (!frame) return;
+    const canvas = frame.parentElement;
+    if (!canvas) return;
+    const availW = canvas.clientWidth - 44;
+    const availH = canvas.clientHeight - 44;
+    if (availW < 80 || availH < 80) return;
+    const img = $("#compareAfterImg", frame);
+    const ar = img && img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 2 / 3;
+    let width = availW;
+    let height = width / ar;
+    if (height > availH) {
+      height = availH;
+      width = height * ar;
+    }
+    frame.style.width = `${Math.max(1, Math.floor(width))}px`;
+    frame.style.height = `${Math.max(1, Math.floor(height))}px`;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Preview loading                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function setPreviewCache(id, preview) {
+    state.previewSeq.set(id, (state.previewSeq.get(id) || 0) + 1);
+    state.previewCache.set(id, preview);
+  }
+
+  function ensurePreview(id, force = false) {
+    if (!force && state.previewCache.has(id)) return Promise.resolve(state.previewCache.get(id));
+    if (!force && state.previewLoading.has(id)) return state.previewLoading.get(id);
+    const seq = (state.previewSeq.get(id) || 0) + 1;
+    state.previewSeq.set(id, seq);
+    const promise = invoke("get_photo_preview", { id })
+      .then((preview) => {
+        if (!preview || !preview.before) return null;
+        if ((state.previewSeq.get(id) || 0) === seq) {
+          state.previewCache.set(id, preview);
+          if (state.activeId === id && state.nav === "studio") {
+            renderStudioToolbar();
+            renderViewer();
+            renderQueue();
+            renderInspector();
+          }
+        }
+        return preview;
+      })
+      .catch((error) => {
+        toast(`加载预览失败：${normalizeError(error)}`, "error");
+        return null;
+      })
+      .finally(() => {
+        state.previewLoading.delete(id);
+      });
+    state.previewLoading.set(id, promise);
+    return promise;
+  }
+
+  async function selectPhoto(id) {
+    const p = getPhoto(id);
+    if (!p) return;
+    state.activeId = id;
+    if (p.status === "processing") {
+      state.compareMode = "before";
+      state.split = 0;
+    } else if (p.outputPath) {
+      state.compareMode = "split";
+      state.split = 50;
+    } else {
+      state.compareMode = "before";
+      state.split = 0;
+    }
+    refreshStudio();
+    await ensurePreview(id);
+  }
+
+  function stepPhoto(direction) {
+    if (!state.photos.length) return;
+    const index = state.photos.findIndex((p) => p.id === state.activeId);
+    const next = (index + direction + state.photos.length) % state.photos.length;
+    selectPhoto(state.photos[next].id);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Queue                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function filmStatusIcon(p) {
+    if (p.status === "done") return icon("check");
+    if (p.status === "failed") return icon("alert");
+    if (p.status === "processing") return icon("refresh");
+    return "";
+  }
+
+  function renderQueue() {
+    const panel = $("#queuePanel");
+    if (!panel) return;
+    const p = getActivePhoto();
+    const running = state.batch.running;
+    const total = state.batch.total || 0;
+    const done = state.batch.done || 0;
+    const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+    const currentIndex = Math.min(total, done + (running && state.batch.currentId ? 1 : 0));
+
+    const cards = state.photos
+      .map((photo, index) => {
+        const thumb = photo.status === "done" && photo.afterThumb ? photo.afterThumb : photo.beforeThumb || photo.afterThumb || "";
+        const active = photo.id === state.activeId ? "active" : "";
+        return `<div class="film-card ${active} ${photo.status}" data-photo-id="${photo.id}" role="button" tabindex="0" aria-label="${esc(photo.name)}" title="${esc(photo.name)}">
+          <div class="film-thumb">
+            ${thumb ? `<img src="${thumb}" alt="" draggable="false" />` : ""}
+            <span class="film-index">${String(index + 1).padStart(2, "0")}</span>
+            <span class="film-status">${filmStatusIcon(photo)}</span>
+            <button class="film-remove" type="button" data-remove-id="${photo.id}" title="从队列移除（不删除成片）" ${running ? "disabled" : ""}>${icon("x")}</button>
+          </div>
+          <div class="film-name">${esc(photo.name)}</div>
+        </div>`;
+      })
+      .join("");
+
+    panel.innerHTML = `<div class="queue-head">
+        <div class="queue-title">
+          ${icon("layers")}
+          <strong>修图队列</strong>
+          <span class="count-badge">${state.photos.length}</span>
+          ${running ? `<span class="queue-progress-text">正在处理 ${currentIndex}/${total}${state.batch.currentName ? ` · ${esc(state.batch.currentName)}` : ""}${state.batch.cancelRequested ? " · 正在停止" : ""}</span>` : ""}
+        </div>
+        <div class="queue-actions">
+          ${running ? `<div class="queue-progress" title="批量进度"><i style="width:${percent}%"></i></div>` : ""}
+          <button class="btn btn-small btn-soft" id="queueImportBtn" type="button" data-import-trigger ${running || state.importBusy ? "disabled" : ""}>${state.importBusy ? `<span class="chip-spinner"></span> 导入中…` : `${icon("plus")} 导入原片`}</button>
+          <button class="btn btn-small btn-text" id="queueClearBtn" type="button" ${state.photos.length && !running && !state.importBusy ? "" : "disabled"}>${icon("trash")} 清空</button>
+        </div>
+      </div>
+      <div class="filmstrip" id="filmstrip">
+        ${cards}
+        <button class="add-card" id="addCardBtn" type="button" title="导入更多照片" data-import-trigger ${running || state.importBusy ? "disabled" : ""}>${icon("plus")}<span>${state.importBusy ? "导入中" : "导入"}</span></button>
+        ${state.photos.length === 0 ? `<div class="queue-empty-hint">还没有照片。点击「导入原片」，或把图片直接拖进窗口。</div>` : ""}
+      </div>`;
+
+    $$(".film-card", panel).forEach((card) => {
+      const id = card.dataset.photoId;
+      card.addEventListener("click", (event) => {
+        if (event.target.closest("[data-remove-id]")) return;
+        if (id !== state.activeId) selectPhoto(id);
+      });
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (id !== state.activeId) selectPhoto(id);
+        }
+      });
+    });
+    $$("[data-remove-id]", panel).forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        removePhoto(btn.dataset.removeId);
+      });
+    });
+    $("#queueImportBtn", panel)?.addEventListener("click", handleImport);
+    $("#addCardBtn", panel)?.addEventListener("click", handleImport);
+    $("#queueClearBtn", panel)?.addEventListener("click", confirmClearLibrary);
+
+    const strip = $("#filmstrip", panel);
+    const activeCard = strip?.querySelector(".film-card.active");
+    if (strip && activeCard) {
+      const left = activeCard.offsetLeft - strip.offsetLeft;
+      if (left < strip.scrollLeft || left + activeCard.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+        strip.scrollLeft = Math.max(0, left - 24);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Option persistence                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function optionTargetIds() {
+    if (!state.photos.length || !state.activeId) return [];
+    return state.syncAll ? state.photos.map((p) => p.id) : [state.activeId];
+  }
+
+  function touchOptionSave(ids, delay = 440) {
+    let touched = false;
+    for (const id of ids) {
+      const p = getPhoto(id);
+      if (p) {
+        pendingOptionSaves.set(id, pickOptions(p));
+        touched = true;
+      }
+    }
+    if (!touched) return;
+    if (optionSaveTimer) window.clearTimeout(optionSaveTimer);
+    optionSaveTimer = window.setTimeout(() => {
+      optionSaveTimer = null;
+      flushOptionSaves();
+    }, delay);
+  }
+
+  async function flushOptionSaves() {
+    if (optionSaveTimer) {
+      window.clearTimeout(optionSaveTimer);
+      optionSaveTimer = null;
+    }
+    if (!pendingOptionSaves.size) return;
+    const groups = new Map();
+    for (const [id, options] of pendingOptionSaves) {
+      const key = JSON.stringify(options);
+      if (!groups.has(key)) groups.set(key, { ids: [], options });
+      groups.get(key).ids.push(id);
+    }
+    pendingOptionSaves = new Map();
+    for (const group of groups.values()) {
+      try {
+        await invoke("update_photo_options", { ids: group.ids, options: group.options });
+      } catch (error) {
+        console.warn("CosRelight: option save failed", error);
+      }
+    }
+  }
+
+  function applyOptionPatch(patch, { rerender = true, delay = 180 } = {}) {
+    if (!state.photos.length || !state.activeId) {
+      Object.assign(state.draftOptions, patch);
+      if (rerender) renderInspector();
+      return;
+    }
+    const ids = optionTargetIds();
+    for (const photo of state.photos) {
+      if (ids.includes(photo.id)) Object.assign(photo, patch);
+    }
+    touchOptionSave(ids, delay);
+    if (rerender) renderInspector();
+  }
+
+  function typeCustomPrompt(value) {
+    let next = String(value);
+    if (next.length > MAX_PROMPT) next = next.slice(0, MAX_PROMPT);
+    if (!state.photos.length || !state.activeId) {
+      state.draftOptions.customPrompt = next;
+      return next;
+    }
+    const ids = optionTargetIds();
+    for (const photo of state.photos) {
+      if (ids.includes(photo.id)) photo.customPrompt = next;
+    }
+    touchOptionSave(ids, 520);
+    return next;
+  }
+
+  function addQuickPrompt(index) {
+    const quick = QUICK_PROMPTS[index];
+    if (!quick) return;
+    const current = currentOptions().customPrompt || "";
+    if (current.includes(quick.text)) return;
+    let next = current.trim() ? `${current.trim()}\n${quick.text}` : quick.text;
+    if (next.length > MAX_PROMPT) next = next.slice(0, MAX_PROMPT);
+    typeCustomPrompt(next);
+    const area = $("#customPrompt");
+    if (area) area.value = next;
+    const counter = $("#promptCount");
+    if (counter) counter.textContent = `${next.length}/${MAX_PROMPT}`;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Inspector                                                           */
+  /* ------------------------------------------------------------------ */
+
+  function presetCardHtml(pr, active, locked) {
+    const small = pr.tagline.split(" · ").slice(0, 2).join(" · ");
+    return `<button class="preset-card ${active ? "active" : ""}" type="button" data-preset-id="${esc(pr.id)}" style="--pa:${esc(pr.accent)}" ${locked ? "disabled" : ""} title="${esc(pr.tagline)}">
+      <span class="preset-glyph">${icon(pr.icon)}</span>
+      <span class="preset-text"><strong>${esc(pr.name)}</strong><small>${esc(small)}</small></span>
+      ${active ? `<span class="preset-tick">${icon("check")}</span>` : ""}
+    </button>`;
+  }
+
+  function renderInspector() {
+    const inspector = $("#inspector");
+    if (!inspector) return;
+    const p = getActivePhoto();
+    const opt = currentOptions();
+    const preset = getPreset(opt.presetId);
+    const locked = isLocked();
+    const configured = isConfigured();
+    const photos = state.photos;
+    const promptLen = (opt.customPrompt || "").length;
+    const aspects = ASPECTS.map((a) => `<button class="pill ${opt.aspect === a.id ? "active" : ""}" type="button" data-aspect="${a.id}" ${locked ? "disabled" : ""}>${a.label}</button>`).join("");
+    const focusBtns = FOCUS_OPTIONS.map((f) => `<button type="button" data-focus="${f.id}" class="${opt.cropFocus === f.id ? "active" : ""}" ${locked ? "disabled" : ""}>${f.label}</button>`).join("");
+    const syncChecked = state.syncAll ? "checked" : "";
+    const aspectHint = opt.aspect === "original" ? "保留原片构图" : "先裁切，再送修 · 同裁剪对比";
+
+    let actionHtml = "";
+    if (locked) {
+      const percent = state.batch.total > 0 ? Math.round((state.batch.done / state.batch.total) * 100) : 0;
+      actionHtml = `<button class="btn btn-stop btn-block" id="stopBatchBtn" type="button" data-stop-batch ${state.batch.cancelRequested ? "disabled" : ""}>${icon("stop")} ${state.batch.cancelRequested ? "正在停止…" : `停止精修（${state.batch.done}/${state.batch.total}）`}</button>
+        <div class="queue-progress" style="width:100%"><i style="width:${percent}%"></i></div>
+        <div class="action-note">${icon("info")} 当前请求会被安全中止，已完成的成片不受影响。</div>`;
+    } else {
+      const runLabel = photos.length === 0 ? "导入照片后开始" : photos.length === 1 ? (p && p.outputPath ? "再次精修当前照片" : "开始精修当前照片") : `批量精修全部 · ${photos.length} 张`;
+      actionHtml = `<button class="btn btn-primary btn-block btn-run" id="runBatchBtn" type="button" ${photos.length ? "" : "disabled"} title="按每张照片各自的方案开始精修">${icon(photos.length > 1 ? "zap" : "sparkles")} ${runLabel}</button>
+        ${photos.length > 1 ? `<button class="btn btn-ghost btn-block btn-run-current" id="runCurrentBtn" type="button">${icon("image")} 仅修当前照片${p ? ` · ${esc(truncate(p.name, 16))}` : ""}</button>` : ""}
+        <div class="action-note">${icon("shield")} 自动保存至成片目录，原片与工作副本互不影响。</div>`;
+    }
+
+    inspector.innerHTML = `
+      <section>
+        <div class="sec-head">
+          <div><span class="eyebrow">RECIPE</span><h2>修图方案</h2></div>
+          <label class="sync-toggle" title="开启后，切换方案、画幅或补充要求会同步到队列里的全部照片；关闭后只改当前照片。">
+            <input type="checkbox" id="syncAllToggle" ${syncChecked} ${locked ? "disabled" : ""} />
+            <span class="switch"></span><span>同步全部</span>
+          </label>
+        </div>
+        <div class="preset-grid">${state.presets.map((pr) => presetCardHtml(pr, pr.id === opt.presetId, locked)).join("")}</div>
+        <div class="preset-detail" style="--pa:${esc(preset.accent)}">
+          <div class="pd-top">
+            <span class="pd-glyph">${icon(preset.icon)}</span>
+            <div><strong>${esc(preset.name)}<em>${esc(preset.en || "")}</em></strong><p title="${esc(preset.description || "")}">${esc(preset.description || "")}</p></div>
+          </div>
+          <details class="plan-card" ${state.planOpen ? "open" : ""}>
+            <summary>
+              <span class="plan-sum">${icon("fileText")} 修前方案卡</span>
+              <span class="plan-meta">${(preset.goals || []).length} 目标 · ${(preset.protects || []).length} 保护 · ${(preset.avoids || []).length} 避免</span>
+              <span class="plan-caret">${icon("chevronDown")}</span>
+            </summary>
+            <div class="plan-body">
+              <div class="plan-row goal"><span class="plan-label">${icon("target")} 本轮目标</span><ul>${(preset.goals || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+              <div class="plan-row protect"><span class="plan-label">${icon("shield")} 必须守住</span><ul>${(preset.protects || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+              <div class="plan-row avoid"><span class="plan-label">${icon("ban")} 明确避免</span><ul>${(preset.avoids || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="inspector-section">
+        <div class="sec-head">
+          <div><span class="eyebrow">FRAMING</span><h2>成片设置</h2></div>
+          <button class="link-btn" id="openExportSettings" type="button">导出偏好 ${icon("chevronRight")}</button>
+        </div>
+        <div class="field-label"><span>画幅比例</span><span class="hint">${aspectHint}</span></div>
+        <div class="pill-row">${aspects}</div>
+        ${
+          opt.aspect !== "original"
+            ? `<div class="focus-row"><span>裁切重心</span><div class="segmented mini">${focusBtns}</div></div>`
+            : ""
+        }
+        <div class="export-summary">
+          <span>${icon("fileText")} ${esc(exportSummary())}</span>
+          <button class="link-btn" id="openExportSettings2" type="button">修改</button>
+        </div>
+      </section>
+
+      <section class="inspector-section">
+        <div class="field-label"><span>补充要求 <em>可选 · 仅本次画面对模型说</em></span><span class="hint" id="promptCount">${promptLen}/${MAX_PROMPT}</span></div>
+        <textarea id="customPrompt" class="prompt-area" maxlength="${MAX_PROMPT}" rows="3" spellcheck="false" placeholder="例如：把脸从暗处提亮，保留眼型和握杖的手；压暗身后的灯牌，不要新增道具…" ${locked ? "disabled" : ""}>${esc(opt.customPrompt || "")}</textarea>
+        <div class="chip-row">
+          ${QUICK_PROMPTS.map((q, i) => `<button class="prompt-chip" type="button" data-quick-index="${i}" ${locked ? "disabled" : ""}>${esc(q.label)}</button>`).join("")}
+        </div>
+      </section>
+
+      <div class="action-block">
+        ${
+          !configured && !locked
+            ? `<div class="config-warning">${icon("alert")}<p>还没有配置 New API，精修前需要先填写地址、密钥与模型。</p><button class="link-btn" id="configWarningBtn" type="button">去配置</button></div>`
+            : ""
+        }
+        ${actionHtml}
+      </div>`;
+
+    bindInspector();
+  }
+
+  function bindInspector() {
+    const inspector = $("#inspector");
+    if (!inspector) return;
+
+    $(".plan-card", inspector)?.addEventListener("toggle", (event) => {
+      state.planOpen = !!event.currentTarget.open;
+    });
+
+    $$(".preset-card", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        const id = btn.dataset.presetId;
+        if (id && id !== currentOptions().presetId) applyOptionPatch({ presetId: id });
+      });
+    });
+
+    $("#syncAllToggle", inspector)?.addEventListener("change", (event) => {
+      if (isLocked()) {
+        event.target.checked = state.syncAll;
+        return;
+      }
+      state.syncAll = !!event.target.checked;
+      storageSet("cosrelight.syncAll", state.syncAll ? "1" : "0");
+      if (state.syncAll && state.activeId) {
+        const opt = pickOptions(getActivePhoto());
+        for (const photo of state.photos) {
+          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus });
+        }
+        touchOptionSave(state.photos.map((p) => p.id), 160);
+      }
+      renderInspector();
+    });
+
+    $$("[data-aspect]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        const aspect = btn.dataset.aspect;
+        if (aspect && aspect !== currentOptions().aspect) applyOptionPatch({ aspect });
+      });
+    });
+
+    $$("[data-focus]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        const cropFocus = btn.dataset.focus;
+        if (cropFocus && cropFocus !== currentOptions().cropFocus) applyOptionPatch({ cropFocus });
+      });
+    });
+
+    $$("[data-quick-index]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!isLocked()) addQuickPrompt(Number(btn.dataset.quickIndex));
+      });
+    });
+
+    const area = $("#customPrompt", inspector);
+    if (area) {
+      area.addEventListener("input", () => {
+        const value = typeCustomPrompt(area.value);
+        if (area.value !== value) area.value = value;
+        const counter = $("#promptCount", inspector);
+        if (counter) counter.textContent = `${value.length}/${MAX_PROMPT}`;
+      });
+    }
+
+    const openExport = () => openSettings("export");
+    $("#openExportSettings", inspector)?.addEventListener("click", openExport);
+    $("#openExportSettings2", inspector)?.addEventListener("click", openExport);
+    $("#configWarningBtn", inspector)?.addEventListener("click", () => openSettings("connection"));
+    $("#runBatchBtn", inspector)?.addEventListener("click", () => runBatch(false));
+    $("#runCurrentBtn", inspector)?.addEventListener("click", () => runBatch(true));
+    $("#stopBatchBtn", inspector)?.addEventListener("click", requestStopBatch);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Import / remove / clear                                             */
+  /* ------------------------------------------------------------------ */
+
+  function setImportBusy(busy) {
+    state.importBusy = busy;
+    renderQueue();
+    if (!state.photos.length) renderViewer();
+  }
+
+  async function handleImport() {
+    if (state.batch.running) {
+      toast("批量精修进行中，请先等待完成或停止。", "warning");
+      return;
+    }
+    if (state.importBusy) return;
+    let paths = [];
+    try {
+      paths = await invoke("pick_images");
+    } catch (error) {
+      toast(normalizeError(error), "error");
+      return;
+    }
+    if (!paths || !paths.length) return;
+    await importPaths(paths);
+  }
+
+  async function importPaths(paths) {
+    if (!paths || !paths.length || state.importBusy) return;
+    const previousActive = getActivePhoto();
+    const inherit = previousActive ? pickOptions(previousActive) : { ...state.draftOptions };
+    setImportBusy(true);
+    try {
+      const result = await invoke("import_images", { paths });
+      const imported = (result && result.imported) || [];
+      const failed = (result && result.failed) || [];
+      if (failed.length) {
+        const first = failed[0];
+        const suffix = failed.length > 1 ? ` 等 ${failed.length} 张` : "";
+        toast(`${first.name}${suffix}：${first.error}`, "error", "部分原片未导入");
+      }
+      if (!imported.length) return;
+
+      for (const photo of imported) {
+        photo.presetId = inherit.presetId;
+        photo.customPrompt = inherit.customPrompt || "";
+        photo.aspect = inherit.aspect;
+        photo.cropFocus = inherit.cropFocus;
+        photo.status = photo.status || "pending";
+        photo.error = photo.error || null;
+      }
+      state.photos.push(...imported);
+      touchOptionSave(imported.map((p) => p.id), 180);
+
+      const first = imported[0];
+      state.activeId = first.id;
+      state.compareMode = "before";
+      state.split = 0;
+      renderTopbar();
+      updateNavBadges();
+      refreshStudio();
+      toast(`已导入 ${imported.length} 张原片${failed.length ? `，${failed.length} 张失败` : ""}`, "success", "原片已进入队列");
+      await ensurePreview(first.id);
+    } catch (error) {
+      toast(normalizeError(error), "error", "导入失败");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function removePhoto(id) {
+    if (state.batch.running || !id) return;
+    const index = state.photos.findIndex((p) => p.id === id);
+    if (index < 0) return;
+    const wasActive = state.activeId === id;
+    try {
+      await invoke("remove_photo", { id });
+    } catch (error) {
+      toast(normalizeError(error), "error");
+      return;
+    }
+    state.photos = state.photos.filter((p) => p.id !== id);
+    state.previewCache.delete(id);
+    state.previewSeq.delete(id);
+    state.previewLoading.delete(id);
+    for (const key of Array.from(pendingOptionSaves.keys())) {
+      if (key === id) pendingOptionSaves.delete(key);
+    }
+    renderTopbar();
+    if (wasActive) {
+      const next = state.photos[Math.min(index, state.photos.length - 1)];
+      state.activeId = next ? next.id : null;
+      if (next) {
+        await selectPhoto(next.id);
+      } else {
+        state.compareMode = "before";
+        state.split = 0;
+        refreshStudio();
+      }
+    } else {
+      refreshStudio();
+    }
+    toast("已从队列移除，成片文件与原始文件不受影响。", "info");
+  }
+
+  function confirmClearLibrary() {
+    if (state.batch.running || !state.photos.length) return;
+    openConfirm({
+      title: "清空当前队列？",
+      message: `将移除队列中的 ${state.photos.length} 张照片及其工作副本、预览与提示词记录。`,
+      sub: "成片目录里已经导出的成片不会被删除，队列操作无法撤销。",
+      confirmText: "清空队列",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await flushOptionSaves();
+          state.batch.cancelRequested = true;
+          await invoke("clear_library");
+          state.photos = [];
+          state.activeId = null;
+          state.previewCache.clear();
+          state.previewSeq.clear();
+          state.previewLoading.clear();
+          pendingOptionSaves = new Map();
+          state.compareMode = "before";
+          state.split = 0;
+          renderAll();
+          toast("队列已清空，成片目录中的文件保持不变。", "info");
+        } catch (error) {
+          toast(normalizeError(error), "error", "清空失败");
+        }
+      },
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Retouch run                                                         */
+  /* ------------------------------------------------------------------ */
+
+  function startPhotoTimer() {
+    stopPhotoTimer();
+    const tick = () => {
+      const el = document.getElementById("procElapsed");
+      if (el) el.textContent = `${Math.max(0, (Date.now() - state.batch.photoStartedAt) / 1000).toFixed(1)}s`;
+    };
+    tick();
+    state.batch.timer = window.setInterval(tick, 200);
+  }
+
+  function stopPhotoTimer() {
+    if (state.batch.timer) {
+      window.clearInterval(state.batch.timer);
+      state.batch.timer = null;
+    }
+  }
+
+  function requestStopBatch() {
+    if (!state.batch.running || state.batch.cancelRequested) return;
+    state.batch.cancelRequested = true;
+    invoke("cancel_batch").catch((error) => console.warn("cancel_batch failed", error));
+    $$("[data-stop-batch]").forEach((btn) => {
+      btn.disabled = true;
+      if (btn.id === "viewerStopBtn") btn.innerHTML = `${icon("stop")} 正在停止…`;
+      else btn.innerHTML = `${icon("stop")} 正在停止（${state.batch.done}/${state.batch.total}）`;
+    });
+  }
+
+  function cacheFromUpdated(updated) {
+    const existing = state.previewCache.get(updated.id) || {};
+    const before = updated.beforePreview || existing.before || updated.beforeThumb || null;
+    const after = updated.afterPreview || existing.after || updated.afterThumb || null;
+    if (before) setPreviewCache(updated.id, { before, after });
+  }
+
+  async function runBatch(onlyCurrent = false) {
+    if (state.batch.running) return;
+    if (state.importBusy) {
+      toast("原片还在导入，请稍候再开始。", "info");
+      return;
+    }
+    if (!state.photos.length) {
+      await handleImport();
+      return;
+    }
+    if (!isConfigured()) {
+      toast("请先配置 New API 地址、API Key 与模型。", "warning");
+      openSettings("connection");
+      return;
+    }
+
+    const targets = onlyCurrent ? [state.activeId].filter(Boolean) : state.photos.map((p) => p.id);
+    if (!targets.length) return;
+
+    try {
+      await flushOptionSaves();
+      await invoke("begin_batch");
+    } catch (error) {
+      toast(normalizeError(error), "error");
+      return;
+    }
+
+    state.batch = { ...idleBatch(), running: true, total: targets.length, startedAt: Date.now() };
+    const failedIds = [];
+    let stopped = false;
+    let configError = null;
+    let lastUpdated = null;
+
+    for (let i = 0; i < targets.length; i++) {
+      const p = getPhoto(targets[i]);
+      if (!p) {
+        state.batch.done += 1;
+        continue;
+      }
+      if (state.batch.cancelRequested) {
+        stopped = true;
+        break;
+      }
+
+      state.activeId = p.id;
+      state.batch.index = i + 1;
+      state.batch.currentId = p.id;
+      state.batch.currentName = p.name;
+      state.batch.photoStartedAt = Date.now();
+      Object.assign(p, {
+        presetId: p.presetId || "natural",
+        customPrompt: p.customPrompt || "",
+        aspect: p.aspect || "original",
+        cropFocus: p.cropFocus || "center",
+        status: "processing",
+        error: null,
+      });
+      state.compareMode = "before";
+      state.split = 0;
+      refreshStudio();
+      startPhotoTimer();
+
+      try {
+        await ensurePreview(p.id);
+      } catch (_) {
+        /* a missing preview must not block the request; the backend still has the original */
+      }
+
+      let updated = null;
+      let errorMsg = null;
+      try {
+        updated = await invoke("retouch_photo", {
+          req: {
+            photoId: p.id,
+            presetId: p.presetId,
+            customPrompt: p.customPrompt,
+            aspect: p.aspect,
+            cropFocus: p.cropFocus,
+          },
+        });
+      } catch (error) {
+        errorMsg = normalizeError(error);
+      }
+      stopPhotoTimer();
+      state.batch.done = i + 1;
+
+      if (updated) {
+        const idx = state.photos.findIndex((item) => item.id === updated.id);
+        if (idx >= 0) state.photos[idx] = updated;
+        cacheFromUpdated(updated);
+        lastUpdated = updated;
+        state.batch.succeeded += 1;
+        state.activeId = updated.id;
+        state.compareMode = "split";
+        state.split = 50;
+      } else if (errorMsg === CANCELLED_MARKER) {
+        const current = getPhoto(p.id);
+        if (current) {
+          current.status = "pending";
+          current.error = null;
+        }
+        stopped = true;
+      } else if (/^请先在设置|^未知的修图方案|^这张照片正在处理中/.test(errorMsg || "")) {
+        const current = getPhoto(p.id);
+        if (current) {
+          current.status = current.outputPath ? "done" : "pending";
+          current.error = null;
+        }
+        if (!/^这张照片正在处理中/.test(errorMsg || "")) {
+          configError = errorMsg;
+          stopped = true;
+        } else {
+          state.batch.failed += 1;
+          failedIds.push(p.id);
+        }
+      } else {
+        const current = getPhoto(p.id);
+        if (current) {
+          current.status = "failed";
+          current.error = errorMsg || "未知错误";
+        }
+        state.batch.failed += 1;
+        failedIds.push(p.id);
+      }
+
+      renderTopbar();
+      refreshStudio();
+
+      if (stopped || state.batch.cancelRequested) {
+        stopped = true;
+        break;
+      }
+    }
+
+    stopPhotoTimer();
+    const { succeeded, failed, total, done, cancelRequested } = state.batch;
+    const wasCancelled = cancelRequested || stopped;
+    state.batch = idleBatch();
+
+    if (failedIds.length && !cancelRequested && !configError) {
+      await selectPhoto(failedIds[0]);
+    } else {
+      renderTopbar();
+      updateNavBadges();
+      refreshStudio();
+    }
+
+    if (configError) {
+      toast(configError, "warning", "需要完成设置");
+      openSettings("connection");
+      return;
+    }
+    if (cancelRequested) {
+      toast(`已停止批量精修，已完成 ${succeeded} 张，成片不受影响。`, "info", "批量已停止");
+    } else if (failed) {
+      toast(`成功 ${succeeded} 张，失败 ${failed} 张。点击失败的缩略图可查看原因并重试。`, "warning", "部分照片未完成");
+    } else if (targets.length > 1) {
+      toast(`共生成 ${succeeded} 张成片，已自动保存到成片目录。`, "success", "批量精修完成");
+    } else {
+      const used = lastUpdated && lastUpdated.durationMs ? `用时 ${formatDuration(lastUpdated.durationMs)}，` : "";
+      toast(`${used}成片已保存至成片目录，可在画面中拖动中线对比。`, "success", "精修完成");
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Settings modal                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function quickModelList(models) {
+    if (!models || !models.length) return DEFAULT_MODELS;
+    const imageLike = models.filter((m) => /image|seed|flux|qwen|gemini|dall|banana|kolors|wanx|doubao|jimeng|recraft|ideogram|edit/i.test(m));
+    return (imageLike.length ? imageLike : models).slice(0, 6);
+  }
+
+  function protocolOptionHtml(value, name, desc, rec, current) {
+    return `<label class="protocol-option">
+      <input type="radio" name="setProtocol" value="${value}" ${current === value ? "checked" : ""} />
+      <span class="protocol-card"><strong>${name}${rec ? `<span class="rec">${rec}</span>` : ""}</strong><small>${desc}</small></span>
+    </label>`;
+  }
+
+  function openSettings(section = "connection") {
+    if (state.batch.running) {
+      toast("批量精修进行中，请等待完成或停止后再修改设置。", "warning");
+      return;
+    }
+    if (!state.settings) return;
+    if (modalKind) closeModal();
+    settingsClearKey = false;
+    const s = state.settings;
+    const models = state.fetchedModels;
+    const quick = quickModelList(models);
+    const datalist = models.map((m) => `<option value="${esc(m)}"></option>`).join("");
+    const edgeOptions = [1024, 1536, 2048].includes(Number(s.inputEdge)) ? [1024, 1536, 2048] : [1024, 1536, 2048, Number(s.inputEdge)];
+
+    const modalRoot = $("#modalRoot");
+    modalRoot.innerHTML = `<div class="modal-backdrop" id="settingsBackdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">PREFERENCES</span>
+            <h2 id="settingsTitle">接入与导出设置</h2>
+            <p>支持 New API / One API / 任意 OpenAI 兼容图像网关。所有配置只保存在这台电脑。</p>
+          </div>
+          <button class="modal-close" id="settingsCloseBtn" type="button" title="关闭">${icon("x")}</button>
+        </div>
+        <div class="modal-body" id="settingsBody">
+          <div id="settingsError"></div>
+
+          <section class="settings-section" id="settings-connection">
+            <div class="ss-head"><span class="ss-num">01</span><h3>New API 连接</h3><p>Base URL 填到域名即可，程序会自动补全 /v1。</p></div>
+            <div class="form-grid">
+              <div class="field span-2">
+                <label for="setBaseUrl">Base URL <small>New API / One API 地址</small></label>
+                <input id="setBaseUrl" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://your-newapi.example.com" value="${esc(s.baseUrl || "")}" />
+                <p class="field-hint" id="apiRootPreview">实际请求地址：${s.apiRoot ? esc(s.apiRoot) : "尚未填写"}</p>
+              </div>
+              <div class="field span-2">
+                <label for="setApiKey">API Key <small id="keyStateHint">${s.hasApiKey ? "已保存 · 留空保持不变" : "必填 · 形如 sk-..."}</small></label>
+                <div class="input-wrap">
+                  <input id="setApiKey" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="${s.hasApiKey ? "已安全保存，留空不修改" : "sk-..."}" />
+                  <button class="input-icon-btn" id="toggleKeyBtn" type="button" title="显示 / 隐藏 Key">${icon("eye")}</button>
+                </div>
+                ${s.hasApiKey ? `<p class="field-hint"><button type="button" class="link-btn" id="clearKeyBtn">清除已保存的 Key</button></p>` : ""}
+              </div>
+              <div class="field span-2">
+                <label for="setModel">修图模型 <small><button type="button" class="link-btn" id="fetchModelsBtn">${icon("refresh")} 拉取令牌下的模型</button></small></label>
+                <input id="setModel" class="input" type="text" list="modelDatalist" spellcheck="false" autocomplete="off" placeholder="gpt-image-1" value="${esc(s.model || "")}" />
+                <datalist id="modelDatalist">${datalist}</datalist>
+                <div class="model-quick" id="modelQuick">${quick.map((m) => `<button type="button" class="model-chip" data-model="${esc(m)}">${esc(m)}</button>`).join("")}</div>
+                <p class="field-hint" id="modelHint">点「拉取」可读取当前令牌可用的模型；以上为常见图像模型快捷项。</p>
+              </div>
+              <div class="field span-2">
+                <label>接口协议 <small>New API 的 Images 与 Chat 两条图像链路</small></label>
+                <div class="protocol-grid">
+                  ${protocolOptionHtml("auto", "自动推荐", "按模型名选择，失败时回退一次", "推荐", s.protocol || "auto")}
+                  ${protocolOptionHtml("images", "Images API", "/v1/images/edits · multipart", "", s.protocol || "auto")}
+                  ${protocolOptionHtml("chat", "Chat 兼容", "/v1/chat/completions", "", s.protocol || "auto")}
+                </div>
+                <p class="protocol-help" id="protocolHelp">${PROTOCOL_HELP[s.protocol || "auto"] || PROTOCOL_HELP.auto}</p>
+              </div>
+            </div>
+            <div class="form-actions-row">
+              <button class="btn btn-soft" id="testConnBtn" type="button">${icon("zap")} 测试连接</button>
+              <span class="field-hint">测试只读取 /v1/models，不会消耗生图额度。</span>
+            </div>
+            <div id="testResult"></div>
+          </section>
+
+          <section class="settings-section" id="settings-export">
+            <div class="ss-head"><span class="ss-num">02</span><h3>成片与导出</h3><p>成片始终另存，不覆盖原片。</p></div>
+            <div class="form-grid">
+              <div class="field span-2">
+                <label for="setOutputDir">成片保存目录</label>
+                <div class="input-row">
+                  <input id="setOutputDir" class="input" type="text" spellcheck="false" autocomplete="off" value="${esc(s.outputDir || "")}" />
+                  <button class="btn btn-soft" id="pickOutputDirBtn" type="button">${icon("folder")} 选择目录</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>导出格式</label>
+                <div class="segmented" id="formatSeg" style="height:40px;padding:4px;width:100%">
+                  <button type="button" data-format="jpg" class="${s.exportFormat === "png" ? "" : "active"}" style="flex:1;height:30px">JPG</button>
+                  <button type="button" data-format="png" class="${s.exportFormat === "png" ? "active" : ""}" style="flex:1;height:30px">PNG</button>
+                </div>
+                <p class="field-hint">JPG 适合直接返图；PNG 无损、文件更大。</p>
+              </div>
+              <div class="field">
+                <label for="setExportSize">成片尺寸</label>
+                <div class="select-wrap">
+                  <select id="setExportSize" class="select">
+                    ${EXPORT_SIZES.map((o) => `<option value="${o.id}" ${s.exportSize === o.id ? "selected" : ""}>${o.label}</option>`).join("")}
+                  </select>
+                </div>
+                <p class="field-hint">模型原尺寸最稳妥；放大不会凭空增加细节。</p>
+              </div>
+              <div class="field">
+                <label for="setJpegQuality">JPG 质量 <small>仅 JPG 生效</small></label>
+                <div class="range-row">
+                  <input id="setJpegQuality" type="range" min="80" max="100" step="1" value="${Number(s.jpegQuality) || 93}" ${s.exportFormat === "png" ? "disabled" : ""} />
+                  <span class="range-value" id="jpegQualityVal">${Number(s.jpegQuality) || 93}</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="setInputEdge">发送给模型的长边 <small>越大越慢，可能更贵</small></label>
+                <div class="select-wrap">
+                  <select id="setInputEdge" class="select">
+                    ${edgeOptions.map((v) => `<option value="${v}" ${Number(s.inputEdge) === v ? "selected" : ""}>${v === 1024 ? "1024 px · 更快更省" : v === 1536 ? "1536 px · 推荐" : v === 2048 ? "2048 px · 更精细" : `${v} px`}</option>`).join("")}
+                  </select>
+                </div>
+                <p class="field-hint">原片会先处理方向并按此长边等比压缩后上传。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section" id="settings-advanced">
+            <div class="ss-head"><span class="ss-num">03</span><h3>高级与隐私</h3><p>网络较慢或使用重模型时，调高超时。</p></div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="setTimeout">单张请求超时（秒） <small>30 – 900</small></label>
+                <input id="setTimeout" class="input" type="number" min="30" max="900" step="10" value="${Number(s.requestTimeoutSecs) || 300}" />
+              </div>
+              <div class="field">
+                <span class="field-label-static">本地数据</span>
+                <div class="data-note">${icon("shield")}<span>队列、提示词与工作副本只保存在本机应用数据目录；照片仅发送到你配置的 New API 服务。</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="modal-foot">
+          <span class="foot-note">${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件。</span>
+          <div class="foot-actions">
+            <button class="btn btn-ghost" id="settingsCancelBtn" type="button">取消</button>
+            <button class="btn btn-primary" id="settingsSaveBtn" type="button">${icon("check")} 保存设置</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    modalKind = "settings";
+    bindSettingsModal();
+
+    window.requestAnimationFrame(() => {
+      const body = $("#settingsBody");
+      const target = document.getElementById(`settings-${section}`);
+      if (body && target) {
+        const bodyRect = body.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        body.scrollTop = Math.max(0, body.scrollTop + targetRect.top - bodyRect.top - 8);
+      }
+    });
+  }
+
+  function bindSettingsModal() {
+    const root = $("#modalRoot");
+    const backdrop = $("#settingsBackdrop", root);
+    const baseInput = $("#setBaseUrl", root);
+    const apiKeyInput = $("#setApiKey", root);
+    const protocolHelp = $("#protocolHelp", root);
+
+    $("#settingsCloseBtn", root)?.addEventListener("click", closeModal);
+    $("#settingsCancelBtn", root)?.addEventListener("click", closeModal);
+    backdrop?.addEventListener("mousedown", (event) => {
+      if (event.target === backdrop) closeModal();
+    });
+
+    baseInput?.addEventListener("input", () => {
+      const preview = $("#apiRootPreview", root);
+      if (preview) preview.textContent = `实际请求地址：${previewApiRoot(baseInput.value) || "尚未填写"}`;
+    });
+
+    $("#toggleKeyBtn", root)?.addEventListener("click", (event) => {
+      if (!apiKeyInput) return;
+      const show = apiKeyInput.type === "password";
+      apiKeyInput.type = show ? "text" : "password";
+      event.currentTarget.innerHTML = icon(show ? "eyeOff" : "eye");
+    });
+
+    $("#clearKeyBtn", root)?.addEventListener("click", (event) => {
+      settingsClearKey = !settingsClearKey;
+      event.currentTarget.textContent = settingsClearKey ? "取消清除" : "清除已保存的 Key";
+      const hint = $("#keyStateHint", root);
+      if (hint) hint.textContent = settingsClearKey ? "保存后将清除已保存的 Key" : "已保存 · 留空保持不变";
+      if (apiKeyInput) {
+        apiKeyInput.placeholder = settingsClearKey ? "保存后将清除旧 Key，可在此输入新 Key" : "已安全保存，留空不修改";
+      }
+    });
+
+    $$('input[name="setProtocol"]', root).forEach((radio) => {
+      radio.addEventListener("change", () => {
+        if (protocolHelp) protocolHelp.textContent = PROTOCOL_HELP[radio.value] || PROTOCOL_HELP.auto;
+      });
+    });
+
+    const bindModelChips = () => {
+      $$(".model-chip", root).forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const input = $("#setModel", root);
+          if (input) {
+            input.value = chip.dataset.model || "";
+            input.focus();
+          }
+        });
+      });
+    };
+    bindModelChips();
+
+    $("#fetchModelsBtn", root)?.addEventListener("click", handleFetchModels);
+    $("#testConnBtn", root)?.addEventListener("click", handleTestConnection);
+
+    $("#pickOutputDirBtn", root)?.addEventListener("click", async () => {
+      try {
+        const dir = await invoke("pick_output_dir");
+        if (dir) $("#setOutputDir", root).value = dir;
+      } catch (error) {
+        toast(normalizeError(error), "error");
+      }
+    });
+
+    $$("#formatSeg button", root).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $$("#formatSeg button", root).forEach((b) => b.classList.toggle("active", b === btn));
+        const jpg = btn.dataset.format !== "png";
+        const quality = $("#setJpegQuality", root);
+        if (quality) quality.disabled = !jpg;
+      });
+    });
+
+    $("#setJpegQuality", root)?.addEventListener("input", (event) => {
+      const val = $("#jpegQualityVal", root);
+      if (val) val.textContent = event.target.value;
+    });
+
+    $("#settingsSaveBtn", root)?.addEventListener("click", handleSaveSettings);
+  }
+
+  function readSettingsForm() {
+    const protocol = document.querySelector('input[name="setProtocol"]:checked')?.value || "auto";
+    const format = document.querySelector("#formatSeg button.active")?.dataset.format || "jpg";
+    return {
+      baseUrl: ($("#setBaseUrl")?.value || "").trim(),
+      apiKey: ($("#setApiKey")?.value || "").trim(),
+      model: ($("#setModel")?.value || "").trim(),
+      protocol,
+      outputDir: ($("#setOutputDir")?.value || "").trim(),
+      exportFormat: format,
+      exportSize: $("#setExportSize")?.value || "native",
+      inputEdge: Number($("#setInputEdge")?.value) || 1536,
+      jpegQuality: Number($("#setJpegQuality")?.value) || 93,
+      requestTimeoutSecs: Number($("#setTimeout")?.value) || 300,
+      clearApiKey: settingsClearKey,
+    };
+  }
+
+  function showSettingsError(message, focusId) {
+    const holder = $("#settingsError");
+    if (holder) holder.innerHTML = `<div class="form-error">${esc(message)}</div>`;
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }
+  }
+
+  function setButtonLoading(button, loading, loadingHtml) {
+    if (!button) return;
+    if (loading) {
+      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.innerHTML = `<span class="chip-spinner"></span> ${esc(loadingHtml || "处理中…")}`;
+    } else {
+      button.disabled = false;
+      if (button.dataset.originalHtml) {
+        button.innerHTML = button.dataset.originalHtml;
+        delete button.dataset.originalHtml;
+      }
+    }
+  }
+
+  function renderTestResult(result) {
+    const holder = $("#testResult");
+    if (!holder) return;
+    let cls = "ok";
+    let ic = "check";
+    if (!result.ok) {
+      cls = "err";
+      ic = "alert";
+    } else if (!result.matchedModel) {
+      cls = "warn";
+      ic = "info";
+    }
+    const extra = result.ok ? ` · ${result.latencyMs} ms · ${result.modelCount} 个模型` : "";
+    holder.innerHTML = `<div class="test-result ${cls}">${icon(ic)}<span>${esc(result.message || "")}${extra}</span></div>`;
+  }
+
+  async function handleTestConnection() {
+    const btn = $("#testConnBtn");
+    const holder = $("#testResult");
+    if (holder) holder.innerHTML = "";
+    setButtonLoading(btn, true, "连接测试中…");
+    try {
+      const input = readSettingsForm();
+      if (!input.baseUrl) throw "请先填写 New API Base URL。";
+      if (!state.settings.hasApiKey && !settingsClearKey && !input.apiKey) throw "请先填写 API Key。";
+      const result = await invoke("test_connection", { input });
+      renderTestResult(result);
+    } catch (error) {
+      renderTestResult({ ok: false, message: normalizeError(error) });
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleFetchModels() {
+    const btn = $("#fetchModelsBtn");
+    setButtonLoading(btn, true, "拉取中…");
+    try {
+      const input = readSettingsForm();
+      if (!input.baseUrl) throw "请先填写 New API Base URL。";
+      if (!state.settings.hasApiKey && !settingsClearKey && !input.apiKey) throw "请先填写 API Key。";
+      const models = await invoke("list_models", { input });
+      const list = Array.isArray(models) ? models : [];
+      state.fetchedModels = list;
+      storageSet("cosrelight.models", JSON.stringify(list));
+      const datalist = $("#modelDatalist");
+      if (datalist) datalist.innerHTML = list.map((m) => `<option value="${esc(m)}"></option>`).join("");
+      const quickBox = $("#modelQuick");
+      if (quickBox) {
+        quickBox.innerHTML = quickModelList(list)
+          .map((m) => `<button type="button" class="model-chip" data-model="${esc(m)}">${esc(m)}</button>`)
+          .join("");
+        $$(".model-chip", quickBox).forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const field = $("#setModel");
+            if (field) {
+              field.value = chip.dataset.model || "";
+              field.focus();
+            }
+          });
+        });
+      }
+      const hint = $("#modelHint");
+      if (hint) hint.textContent = list.length ? `已从令牌拉取 ${list.length} 个模型；点击推荐项或直接输入筛选。` : "令牌下没有返回可用模型，请检查 New API 令牌的模型权限。";
+      if (list.length) {
+        toast(`已拉取 ${list.length} 个可用模型`, "success", "模型列表已更新");
+        renderTestResult({ ok: true, latencyMs: 0, modelCount: list.length, matchedModel: true, message: `已获取 ${list.length} 个模型，可从推荐项中选择。` });
+      } else {
+        renderTestResult({ ok: true, latencyMs: 0, modelCount: 0, matchedModel: false, message: "连接成功，但令牌下没有返回可用模型，请检查模型权限。" });
+      }
+    } catch (error) {
+      renderTestResult({ ok: false, message: normalizeError(error) });
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleSaveSettings() {
+    const input = readSettingsForm();
+    if (!input.baseUrl) {
+      showSettingsError("请填写 New API Base URL，例如 https://your-newapi.example.com。", "setBaseUrl");
+      return;
+    }
+    const root = previewApiRoot(input.baseUrl);
+    if (!root || !/^https?:\/\/[^/\s]+/i.test(root)) {
+      showSettingsError("Base URL 不是有效地址，请检查是否漏写域名。", "setBaseUrl");
+      return;
+    }
+    if (!input.model) {
+      showSettingsError("请填写或选择修图模型名，例如 gpt-image-1。", "setModel");
+      return;
+    }
+    if (!input.outputDir) {
+      showSettingsError("请选择成片保存目录。", "setOutputDir");
+      return;
+    }
+    if (!state.settings.hasApiKey && !input.apiKey && !settingsClearKey) {
+      showSettingsError("请填写 API Key（sk-...），它会被保存到 Windows 凭据管理器。", "setApiKey");
+      return;
+    }
+    if (settingsClearKey && !input.apiKey) {
+      showSettingsError("已选择清除 API Key：请同时输入新的 Key，或取消「清除已保存的 Key」后再保存。", "setApiKey");
+      return;
+    }
+    const btn = $("#settingsSaveBtn");
+    setButtonLoading(btn, true, "正在保存…");
+    try {
+      const updated = await invoke("save_settings", { input });
+      state.settings = updated;
+      closeModal();
+      renderAll();
+      if (state.nav === "studio") window.requestAnimationFrame(fitCompareFrame);
+      toast("New API 与导出设置已保存。", "success", "设置已更新");
+    } catch (error) {
+      setButtonLoading(btn, false);
+      showSettingsError(normalizeError(error));
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Gallery                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function renderGallery() {
+    const el = $("#view-gallery");
+    if (!el) return;
+    const done = state.photos.filter((p) => p.outputPath);
+    const cards = done
+      .map((p) => {
+        const preset = getPreset(p.presetId);
+        const after = p.afterThumb || p.afterPreview || p.beforeThumb || "";
+        const before = p.beforeThumb || p.beforePreview || "";
+        return `<article class="gallery-card" data-gallery-id="${p.id}" title="回到修图台查看对比">
+          <div class="gallery-thumb">
+            ${after ? `<img class="g-after" src="${after}" alt="成片" draggable="false" />` : ""}
+            ${before ? `<img class="g-before" src="${before}" alt="原图" draggable="false" />` : ""}
+            <span class="g-badge">${esc(preset.name)}</span>
+            <span class="g-hover-hint">悬停看原图</span>
+          </div>
+          <div class="gallery-info">
+            <strong title="${esc(p.name)}">${esc(p.name)}</strong>
+            <span>${esc(p.editedAt || p.createdAt || "")}${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}${p.modelUsed ? ` · ${esc(p.modelUsed)}` : ""}${p.versions && p.versions.length > 1 ? ` · 第 ${p.versions.length} 版` : ""}</span>
+          </div>
+          <div class="gallery-foot">
+            <button class="link-btn" type="button" data-open-photo="${p.id}">${icon("compare")} 回到修图台对比</button>
+            <button class="icon-btn small" type="button" data-reveal-path="${esc(p.outputPath)}" title="在资源管理器中显示成片">${icon("folderOpen")}</button>
+          </div>
+        </article>`;
+      })
+      .join("");
+
+    el.innerHTML = `<div class="page-head">
+        <div>
+          <span class="eyebrow">GALLERY</span>
+          <h1>作品库 <span>${done.length} 张成片</span></h1>
+          <p>成片自动保存在成片目录，这里保留每次精修的版本记录。点击卡片回到修图台，或用「对比」查看同裁剪的原图与成片。</p>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-soft" id="galleryFolderBtn" type="button">${icon("folder")} 打开成片目录</button>
+          <button class="btn btn-primary" id="galleryImportBtn" type="button">${icon("plus")} 导入新原片</button>
+        </div>
+      </div>
+      ${
+        done.length
+          ? `<div class="gallery-grid">${cards}</div>`
+          : `<div class="empty-page">
+              <div class="ep-icon">${icon("sparkles")}</div>
+              <h2>还没有成片</h2>
+              <p>回到修图台导入原片，选择一套方案，让第一张成片出现在这里。每张成片都会自动保存到你设置的成片目录。</p>
+              <button class="btn btn-primary" id="galleryEmptyImportBtn" type="button">${icon("plus")} 去导入第一批原片</button>
+            </div>`
+      }`;
+
+    const goStudio = (id) => {
+      state.nav = "studio";
+      $$(".rail-item[data-nav]").forEach((btn) => btn.classList.toggle("active", btn.dataset.nav === "studio"));
+      $$(".view").forEach((view) => view.classList.toggle("active", view.id === "view-studio"));
+      if (id) selectPhoto(id);
+      else refreshStudio();
+    };
+
+    $$(".gallery-card", el).forEach((card) => {
+      card.addEventListener("click", (event) => {
+        if (event.target.closest("button")) return;
+        goStudio(card.dataset.galleryId);
+      });
+    });
+    $$("[data-open-photo]", el).forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        goStudio(btn.dataset.openPhoto);
+      });
+    });
+    $$("[data-reveal-path]", el).forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openLocation(btn.dataset.revealPath);
+      });
+    });
+    $("#galleryFolderBtn", el)?.addEventListener("click", openOutputDir);
+    $("#galleryImportBtn", el)?.addEventListener("click", async () => {
+      await handleImport();
+    });
+    $("#galleryEmptyImportBtn", el)?.addEventListener("click", async () => {
+      await handleImport();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Guide                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function renderGuide() {
+    const el = $("#view-guide");
+    if (!el || !state.presets.length) return;
+    const presetRows = state.presets
+      .map(
+        (pr) => `<div class="guide-preset" style="--gp:${esc(pr.accent)}">
+          <span class="gp-icon">${icon(pr.icon)}</span>
+          <div><strong>${esc(pr.name)}<em>${esc(pr.en || "")}</em></strong><p>${esc(pr.description || "")}</p></div>
+        </div>`
+      )
+      .join("");
+
+    const rules = [
+      ["shield", "身份与神态", "眼型、瞳色、视线、唇形与本人特征优先，禁止替换成模板脸。"],
+      ["users", "手与接触", "手指数量、握点、遮挡顺序、脚部接地与投影不被重画。"],
+      ["palette", "妆发与角色标记", "美瞳、发色分区、发际线、角色纹样与配饰保持原样。"],
+      ["star", "服装与道具", "剪裁、纹饰、材质反光、可读文字与道具结构与原片一致。"],
+      ["crop", "画幅与构图", "先按选定比例裁切再送修；重心可选居中 / 偏上 / 偏下，并用同裁剪对比。"],
+      ["lightbulb", "真实质感", "保留毛孔、妆粉、发丝与材质差异，拒绝塑料磨皮、过锐与 HDR 光晕。"],
+    ]
+      .map(([ic, title, text]) => `<div class="guide-rule"><strong>${icon(ic)}${title}</strong><p>${text}</p></div>`)
+      .join("");
+
+    el.innerHTML = `<div class="guide-page">
+      <section class="guide-hero">
+        <div>
+          <span class="eyebrow">FIELD GUIDE · 使用指南</span>
+          <h1>像修图师一样审片，<br /><em>像流水线一样交付。</em></h1>
+          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；Rust 后端负责原片方向、裁切、上传、导出与历史记录；你只需要选片、选方案、看对比。</p>
+        </div>
+        <div class="guide-stats">
+          <div class="guide-stat"><strong>4</strong><span>套精修方案</span></div>
+          <div class="guide-stat"><strong>2</strong><span>种图像协议</span></div>
+          <div class="guide-stat"><strong>3</strong><span>步上手</span></div>
+        </div>
+      </section>
+
+      <section class="guide-steps">
+        <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入原片，自动处理 EXIF 方向、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
+        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定边界</h3><p>四套方案自带目标、必须守住的细节与明确避免项。补充你的要求；「同步全部」可把同一套方案铺到整条队列。</p></div>
+        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修</h3><p>通过 New API 调用外部图像模型。批量队列逐张执行，Images 与 Chat 双协议自动回退，可随时停止，已完成成片不受影响。</p></div>
+        <div class="guide-step"><span class="n">STEP 04</span><h3>对照与交付</h3><p>拖动中线对比同裁剪的原图与成片，重点看眼型、嘴角、手指与道具连接；成片自动写入目录，保留版本记录。</p></div>
+      </section>
+
+      <section class="guide-grid">
+        <div class="guide-card">
+          <h2>四套方案怎么选</h2>
+          <div class="guide-preset-list">${presetRows}</div>
+        </div>
+        <div class="guide-card">
+          <h2>接入 New API：三步</h2>
+          <ol class="guide-list">
+            <li><span class="li-num">1</span><span>在 New API 控制台创建令牌，确认令牌拥有你要使用的图像模型权限。</span></li>
+            <li><span class="li-num">2</span><span>打开右上角「设置」，填写 Base URL（例如 <span class="guide-code">https://newapi.example.com</span>）与 API Key，先点「测试连接」。</span></li>
+            <li><span class="li-num">3</span><span>点「拉取令牌下的模型」选择模型，协议保持「自动推荐」即可；保存后回到修图台开始精修。</span></li>
+          </ol>
+          <div class="guide-protocol">
+            <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回。</span></div>
+            <div class="protocol-line"><b>Chat 兼容</b><span><span class="guide-code">POST /v1/chat/completions</span>：图片以 data URL 放进 messages；解析 <span class="guide-code">message.images</span>、content 数组与 Markdown 图片。</span></div>
+            <div class="protocol-line"><b>自动回退</b><span>只在 404 / 405 / 400 / 422 等端点或协议不匹配时切换另一协议；401 / 403 / 429 / 5xx 不会重复发起可能计费的请求。</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="guide-card">
+        <h2>保真铁律：每一次精修都会写进提示词</h2>
+        <div class="guide-cols">${rules}</div>
+      </section>
+
+      <section class="guide-grid">
+        <div class="guide-card">
+          <h2>隐私、费用与边界</h2>
+          <p>队列、提示词、工作副本与预览保存在本机应用数据目录；API Key 存入 Windows 凭据管理器。只有开始精修时，照片才会发送到你在设置中配置的 New API 服务，请确认有权上传该照片。</p>
+          <p>模型调用产生的费用由你的 New API 令牌与上游渠道结算。不同模型对五官、手部与服装细节的保真度不同，建议先拿 1–2 张试跑，确认效果再批量处理。AI 生成的结果仍可能重绘纹样、手指或文字，交付前请务必放大复核。</p>
+        </div>
+        <div class="guide-card">
+          <h2>方法论来源与快捷操作</h2>
+          <p>方案卡与保护清单参考了开源项目 <span class="guide-code">natural-shaping</span>（GitHub：<span class="guide-code">yeliannaa/natural-shaping</span>）的 Cosplay 修图流程与「保留本人神态」原则，并针对自动化批量场景重新编排。</p>
+          <ol class="guide-list">
+            <li><span class="li-num">⌘</span><span><span class="guide-code">Ctrl + O</span> 导入原片；<span class="guide-code">←</span> / <span class="guide-code">→</span> 切换队列中的照片。</span></li>
+            <li><span class="li-num">↵</span><span><span class="guide-code">Ctrl + Enter</span> 开始批量精修；<span class="guide-code">Ctrl + ,</span> 打开设置；<span class="guide-code">Esc</span> 关闭弹窗。</span></li>
+            <li><span class="li-num">✦</span><span>第一次使用新模型时，先用 1–2 张照片试跑并放大复核，再处理整场漫展的返图。</span></li>
+          </ol>
+        </div>
+      </section>
+    </div>`;
+    state.guideRendered = true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Global events & init                                                */
+  /* ------------------------------------------------------------------ */
+
+  function setupDragDrop() {
+    if (IS_MOCK) return;
+    const webview = window.__TAURI__ && window.__TAURI__.webview;
+    try {
+      const current = webview && typeof webview.getCurrentWebview === "function" ? webview.getCurrentWebview() : null;
+      if (!current || typeof current.onDragDropEvent !== "function") return;
+      current.onDragDropEvent((event) => {
+        const payload = (event && event.payload) || {};
+        const overlay = $("#dropOverlay");
+        if (payload.type === "enter" || payload.type === "over") {
+          overlay?.classList.add("show");
+          return;
+        }
+        overlay?.classList.remove("show");
+        if (payload.type === "drop") {
+          const paths = Array.isArray(payload.paths) ? payload.paths : [];
+          if (paths.length && !state.batch.running) importPaths(paths);
+        }
+      });
+    } catch (error) {
+      console.warn("CosRelight: drag & drop unavailable", error);
+    }
+  }
+
+  function bindStatic() {
+    $$(".rail-item[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => setNav(btn.dataset.nav));
+    });
+    $("#railSettingsBtn")?.addEventListener("click", () => openSettings("connection"));
+    $("#settingsBtn")?.addEventListener("click", () => openSettings("connection"));
+    $("#gatewayPill")?.addEventListener("click", () => openSettings("connection"));
+    $("#outputBtn")?.addEventListener("click", openOutputDir);
+
+    let resizeRaf = 0;
+    window.addEventListener("resize", () => {
+      window.cancelAnimationFrame(resizeRaf);
+      resizeRaf = window.requestAnimationFrame(fitCompareFrame);
+    });
+
+    window.addEventListener("dragover", (event) => event.preventDefault());
+    window.addEventListener("drop", (event) => event.preventDefault());
+
+    document.addEventListener("keydown", (event) => {
+      const mod = event.ctrlKey || event.metaKey;
+      const key = String(event.key || "").toLowerCase();
+      const active = document.activeElement;
+      const tag = active ? active.tagName : "";
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+      if (event.key === "Escape") {
+        if (modalKind) {
+          closeModal();
+          event.preventDefault();
+        }
+        return;
+      }
+      if (mod && key === "o") {
+        event.preventDefault();
+        if (!modalKind && !state.batch.running) handleImport();
+        return;
+      }
+      if (mod && event.key === ",") {
+        event.preventDefault();
+        if (!modalKind) openSettings("connection");
+        return;
+      }
+      if (mod && event.key === "Enter" && !typing && !modalKind) {
+        event.preventDefault();
+        if (state.nav !== "studio") setNav("studio");
+        if (!state.batch.running) runBatch(false);
+        return;
+      }
+      if (!typing && !modalKind && state.nav === "studio" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault();
+        stepPhoto(event.key === "ArrowLeft" ? -1 : 1);
+      }
+    });
+  }
+
+  function hideBoot() {
+    const boot = $("#boot");
+    if (boot) boot.classList.add("hidden");
+  }
+
+  function showFatal(error) {
+    const boot = $("#boot");
+    if (!boot) return;
+    boot.classList.remove("hidden");
+    boot.classList.add("fatal");
+    const sub = $("#bootSub");
+    if (sub) sub.textContent = `启动失败：${normalizeError(error)}\n请关闭应用后重试；如果问题持续存在，请检查应用数据目录的读写权限。`;
+  }
+
+  async function init() {
+    bindStatic();
+    if (!invoke) {
+      showFatal("未能连接到 CosRelight 后端（Tauri 运行时不可用）。");
+      return;
+    }
+    try {
+      const data = await invoke("get_bootstrap");
+      state.version = (data && data.version) || "0.1.0";
+      state.settings = (data && data.settings) || null;
+      state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
+      state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({
+        ...p,
+        presetId: p.presetId || "natural",
+        customPrompt: p.customPrompt || "",
+        aspect: p.aspect || "original",
+        cropFocus: p.cropFocus || "center",
+        status: p.status || "pending",
+        error: p.error || null,
+      }));
+      state.guideRendered = false;
+
+      renderTopbar();
+      updateNavBadges();
+      renderQueue();
+      renderInspector();
+
+      if (state.photos.length) {
+        await selectPhoto(state.photos[0].id);
+      } else {
+        renderAll();
+      }
+      hideBoot();
+      setupDragDrop();
+      if (!state.syncAll) {
+        /* keep the stored preference intact */
+      }
+    } catch (error) {
+      showFatal(error);
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
