@@ -177,12 +177,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 ### 3. 开始返图
 
 1. 在修图台点击「选择原片」，或把多张图片直接拖入窗口。
-2. 在右侧选择方案，按需填写「补充要求」。需要整场统一风格时保持「同步全部」开启；要逐张定制时关闭它。
+2. 在右侧选择方案，按需填写「补充要求」。选择「高P 成片」时，在方案卡顶部选择「CG 电影感」（默认）或「无底线美颜」。需要整场统一风格时保持「同步全部」开启；要逐张定制时关闭它。
 3. 选择画幅（非原幅时可选裁切重心），点击「批量精修全部」或「仅修当前照片」。
-4. 精修完成后拖动画面中线对比原图与成片，重点检查：**眼型与眼神、嘴角与笑容、手指数量与握点、发饰/武器/服装纹样、服装文字与 Logo、鞋跟与地面接触**。
-5. 成片已自动保存在成片目录；在「作品库」可以回看、回到修图台对比，或直接在资源管理器中定位文件。
+4. 精修过程中可点画面底部的「日志」或右上角「日志」，实时查看提示词、请求、重试、回退、响应耗时与保存过程；日志不会显示你的 API 地址或密钥。
+5. 精修完成后拖动画面中线对比原图与成片，重点检查：**眼型与眼神、嘴角与笑容、手指数量与握点、发饰/武器/服装纹样、服装文字与 Logo、鞋跟与地面接触**。
+6. 成片已自动保存在成片目录；在「作品库」可以回看、回到修图台对比，或直接在资源管理器中定位文件。
 
-**快捷键**：`Ctrl + O` 导入原片 · `←` / `→` 切换队列照片 · `Ctrl + Enter` 批量精修 · `Ctrl + ,` 打开设置 · `Esc` 关闭弹窗。
+**快捷键**：`Ctrl + O` 导入原片 · `←` / `→` 切换队列照片 · `Ctrl + Enter` 批量精修 · `Ctrl + L` 打开 / 收起模型交互日志 · `Ctrl + ,` 打开设置 · `Esc` 关闭弹窗或日志。
 
 ---
 
@@ -196,7 +197,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
 - **运行环境**：`windows-latest`，Rust stable + `x86_64-pc-windows-msvc`，Tauri CLI 2（仅作为打包 CLI，通过 npm 全局安装）。
 - **流程**：
-  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（提示词保护契约、Base URL 规范化、New API 响应解析、画幅裁切、缩放、Base64 等）。
+  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（三套保真契约、高P CG 身份保真契约、高P 无底线授权契约、日志脱敏与轮转、Base URL 规范化、New API 响应解析、画幅裁切、缩放、Base64、预览序列化等）。
   2. `tauri build --target x86_64-pc-windows-msvc`：编译 Rust release 二进制，并用 Tauri Bundler 生成 NSIS 与 MSI 安装包。
   3. 收集 `*-setup.exe`、`*.msi`，并把 `cosrelight.exe` 复制为 `CosRelight_<版本>_x64_portable.exe`。
   4. 上传工作流 artifact；版本标签时通过 `softprops/action-gh-release` 发布 Release。
@@ -206,18 +207,17 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 验证记录
 
-- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过，NSIS / MSI / portable 构建成功。
-- **真实桌面端到端验证**（使用构建出的便携版 exe 在 Windows 11 WebView2 中运行，连接本地 mock New API，不调用任何真实计费渠道）：
-  - 设置测试与模型拉取、Base URL 规范化、Key 写入 Windows 凭据管理器且不落入 `config.json`；
-  - EXIF Orientation 6 照片导入后按 648×1080 竖幅处理；
-  - 4:5 画幅 + 偏上重心先裁切后导出（719×899，同裁剪对比）；
-  - Images 协议 multipart 上传、`size` 参数、保护契约写入、`b64_json` 与 URL（Bearer 下载）两种返回；
-  - Chat 协议 `modalities` + `text` / `image_url` 内容、Markdown data URL 返回解析；
-  - 自动回退（Images 404 → Chat 400 去 `modalities` 重试 → 200）与 `size` 被拒后去参重试；
-  - 批量 3 张、失败提示与单张重试、停止批量（在途请求约 0.3s 内中止且不产生成片）；
-  - 重启后队列、配置与凭据持久化；`library.json` 不包含预览 data URL。
+- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含 v0.1.1 新增的高P 双方向提示词与日志脱敏/轮转测试），NSIS / MSI / portable 构建成功。
+- **v0.1.0 真实桌面端到端验证**（构建出的便携版 exe 在 Windows 11 WebView2 中运行，连接本地 mock New API，不调用任何真实计费渠道）：配置测试/模型拉取、凭据库、EXIF 方向、4:5 同裁剪导出、Images URL 返回、Chat Markdown 返回、自动回退、`size`/`modalities` 重试、批量、失败重试、取消在途请求（约 0.3s）、重启持久化。
+- **v0.1.1 真实桌面端到端验证**（同样使用构建产物 + 本地 mock 网关）：
+  - 全新启动：主界面只显示「New API 未配置」；配置后只显示「New API 已配置」，主界面 / 使用指南中均不出现已配置的 API 地址、示例域名或 API Key；`config.json` 不含 Key，Windows 凭据管理器可读到 `CosRelight.newapi`。
+  - 高P CG 方向（默认）：日志实时流式出现（开始 / 提示词 / 请求 / 响应 / 整理 / 保存 / 完成），模型实际收到的提示词包含 `CINEMATIC CG STYLE TRANSFER`、`High-P v8`、`STYLE-TRANSFER CONTRACT`、用户中文原始要求（保留脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点、发型发色、姿态/表情/视线/服装/背景不变、双眼皮与成束睫毛、次表面散射、85mm 浅景深等），不含无底线或普通保真契约。
+  - 高P 无底线方向：切换后卡片、日志与请求提示词同步切换为 `NO-HOLDS-BARRED UNLIMITED BEAUTY` / `UNLIMITED BEAUTY CONTRACT` / 中文无底线要求，不再包含 CG 契约或普通保真契约。
+  - 交互日志：实时事件推送、Images 协议自动回退的「回退」日志、`size` 被拒后的「重试 + 不带 size 重试请求」日志、失败错误详情、取消「已停止」日志；`interaction.log.jsonl` 落盘，重启后恢复 42 条历史；「当前照片」筛选生效；「清空日志」同时清空抽屉与后端文件；全程日志与落盘文件均不含 API 地址、`http(s)://` 或 `sk-` 密钥。
+  - 真实请求侧：CG 提示词 4593 字符、无底线提示词 3915 字符均由 mock 网关核对；Images 回退 Chat、size 重试、慢请求取消（0.36s 中止且无成片）均通过。
+  - 说明：验证脚本最后一处断言把回退场景的提示词误期望为 CG 契约（该场景实际处于已切换的无底线方向），网关日志确认请求顺序为 Images 404 → Chat 200；其余 48 项断言全部通过。
 
-> 以上验证基于本地 mock 网关，用于确认协议与流程；不同真实 New API 渠道/模型的实际出图效果与限额需以你的环境为准。
+> 以上验证基于本地 mock 网关，用于确认隐私、提示词、日志与协议流程；不同真实 New API 渠道/模型的实际出图效果与限额需以你的环境为准。高P 的 CG 电影感提示词已按参考效果与文字要求写入，但实际画面质量取决于所选图像模型对长提示词的遵循能力，建议先用 1–2 张试跑。
 
 ### 可选的本地开发
 
@@ -300,7 +300,8 @@ cosrelight/
 
 ## 隐私、费用与边界
 
-- 只有在你点击精修后，照片（以及提示词）才会发送到**你在设置中配置的 New API 服务**；请确认你有权上传该照片，并了解该服务的日志与数据政策。
+- 主界面只显示 New API 的配置状态，不显示 API 地址；API 地址只在「设置」弹窗中可见。交互日志、复制的日志文本、错误提示与本机 `interaction.log.jsonl` 都会脱敏 URL 与 `sk-` 密钥。
+- 只有在你点击精修或测试连接后，才会向**你在设置中配置的 New API 服务**发出请求；请确认你有权上传该照片，并了解该服务的日志与数据政策。
 - 模型调用费用由你的 New API 令牌与上游渠道结算；CosRelight 不代管 Key，也不收取费用。
 - 不同图像模型对五官、手部、服装纹样与文字的保真度不同。**AI 结果仍可能重绘细节**，交付前请按界面指南逐项复核；建议首次使用先拿 1–2 张试跑。
 - CosRelight 不提供也不内置任何图像模型，不绕过任何服务条款。
