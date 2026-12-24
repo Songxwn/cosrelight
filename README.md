@@ -156,6 +156,21 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 无需在本地安装 Rust 或 Node，也不需要本地打包。
 
+### 验证记录
+
+- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过，NSIS / MSI / portable 构建成功。
+- **真实桌面端到端验证**（使用构建出的便携版 exe 在 Windows 11 WebView2 中运行，连接本地 mock New API，不调用任何真实计费渠道）：
+  - 设置测试与模型拉取、Base URL 规范化、Key 写入 Windows 凭据管理器且不落入 `config.json`；
+  - EXIF Orientation 6 照片导入后按 648×1080 竖幅处理；
+  - 4:5 画幅 + 偏上重心先裁切后导出（719×899，同裁剪对比）；
+  - Images 协议 multipart 上传、`size` 参数、保护契约写入、`b64_json` 与 URL（Bearer 下载）两种返回；
+  - Chat 协议 `modalities` + `text` / `image_url` 内容、Markdown data URL 返回解析；
+  - 自动回退（Images 404 → Chat 400 去 `modalities` 重试 → 200）与 `size` 被拒后去参重试；
+  - 批量 3 张、失败提示与单张重试、停止批量（在途请求约 0.3s 内中止且不产生成片）；
+  - 重启后队列、配置与凭据持久化；`library.json` 不包含预览 data URL。
+
+> 以上验证基于本地 mock 网关，用于确认协议与流程；不同真实 New API 渠道/模型的实际出图效果与限额需以你的环境为准。
+
 ### 可选的本地开发
 
 ```powershell
