@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use chrono::Local;
 use image::imageops::FilterType;
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::config::{self, Config};
@@ -19,11 +19,12 @@ use crate::library::{
     attach_all_previews, attach_thumbs, cleanup_working_files, load_library, preview_files,
     save_library, save_preview_pair,
 };
+use crate::logging;
 use crate::models::{
     Bootstrap, ImportFailure, ImportResult, Photo, PhotoOptions, PhotoPreview, PhotoStatus,
     PhotoVersion, Preset, RetouchRequest, SettingsInput, TestResult,
 };
-use crate::newapi::{self, CallContext, CANCELLED_MARKER};
+use crate::newapi::{self, CallContext, TraceEvent, CANCELLED_MARKER};
 use crate::presets;
 use crate::AppState;
 
@@ -66,6 +67,42 @@ fn clean_prompt(raw: &str) -> String {
     raw.trim().chars().take(MAX_CUSTOM_PROMPT_CHARS).collect()
 }
 
+fn clean_highp_variant(raw: &str) -> String {
+    if raw.trim().eq_ignore_ascii_case("unlimited") {
+        "unlimited".to_string()
+    } else {
+        "cg".to_string()
+    }
+}
+
+fn protocol_display(protocol: &str) -> &'static str {
+    match protocol {
+        "images" => "Images API",
+        "chat" => "Chat 兼容",
+        _ => "自动推荐",
+    }
+}
+
+fn export_size_display(size: &str) -> &'static str {
+    match size {
+        "original" => "匹配原图像素",
+        "2k" => "2K 长边",
+        "3k" => "3K 长边",
+        _ => "模型原尺寸",
+    }
+}
+
+fn preview_chars(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        text.to_string()
+    } else {
+        let mut out: String = chars.into_iter().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
 #[tauri::command]
 pub fn get_bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
     let cfg = lock_config(&state)?;
@@ -75,11 +112,13 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
     for photo in photos.iter_mut() {
         attach_thumbs(&state.previews_dir, photo);
     }
+    let logs = logging::tail_logs(&state.data_dir, 250);
     Ok(Bootstrap {
         version: env!("CARGO_PKG_VERSION").to_string(),
         settings,
         presets: presets::all(),
         library: photos,
+        logs,
     })
 }
 
@@ -142,6 +181,7 @@ fn resolve_connection(state: &AppState, input: &SettingsInput) -> Result<Resolve
 pub async fn test_connection(
     input: SettingsInput,
     state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<TestResult, String> {
     let resolved = resolve_connection(&state, &input)?;
     let model = if input.model.trim().is_empty() {
@@ -150,17 +190,81 @@ pub async fn test_connection(
         input.model.trim().to_string()
     };
     let client = newapi::build_client(resolved.config.request_timeout_secs.min(45).max(20))?;
-    newapi::test_connection(&client, &resolved.root, &resolved.api_key, &model).await
+    match newapi::test_connection(&client, &resolved.root, &resolved.api_key, &model).await {
+        Ok(result) => {
+            let matched = if result.matched_model {
+                "当前模型在可用列表中"
+            } else {
+                "当前模型不在返回列表中，请确认模型名或令牌权限"
+            };
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "success",
+                "test",
+                None,
+                "New API 连接测试成功",
+                Some(format!(
+                    "GET /v1/models · {} 个可用模型 · 耗时 {} ms · 测试模型：{}（{}）",
+                    result.model_count, result.latency_ms, model, matched
+                )),
+            );
+            Ok(result)
+        }
+        Err(err) => {
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "error",
+                "test",
+                None,
+                "New API 连接测试失败",
+                Some(err.clone()),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn list_models(
     input: SettingsInput,
     state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let resolved = resolve_connection(&state, &input)?;
     let client = newapi::build_client(resolved.config.request_timeout_secs.min(45).max(20))?;
-    newapi::list_models(&client, &resolved.root, &resolved.api_key).await
+    match newapi::list_models(&client, &resolved.root, &resolved.api_key).await {
+        Ok(models) => {
+            let sample = preview_chars(&models.iter().take(6).cloned().collect::<Vec<_>>().join("、"), 220);
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "info",
+                "models",
+                None,
+                format!("模型列表已拉取 · {} 个可用模型", models.len()),
+                if sample.is_empty() {
+                    Some("GET /v1/models 返回了空列表，请检查令牌的模型权限。".to_string())
+                } else {
+                    Some(format!("GET /v1/models · 示例：{sample}"))
+                },
+            );
+            Ok(models)
+        }
+        Err(err) => {
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "error",
+                "models",
+                None,
+                "拉取模型列表失败",
+                Some(err.clone()),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -287,6 +391,7 @@ pub fn update_photo_options(
         "bottom" => "bottom".to_string(),
         _ => "center".to_string(),
     };
+    let highp_variant = clean_highp_variant(&options.highp_variant);
     let custom_prompt = clean_prompt(&options.custom_prompt);
     let wanted: HashSet<String> = ids.into_iter().collect();
 
@@ -298,6 +403,7 @@ pub fn update_photo_options(
             photo.custom_prompt = custom_prompt.clone();
             photo.aspect = aspect.clone();
             photo.crop_focus = crop_focus.clone();
+            photo.highp_variant = highp_variant.clone();
             changed = true;
         }
     }
@@ -423,6 +529,7 @@ pub fn cancel_batch(state: State<'_, AppState>) -> Result<(), String> {
 
 #[allow(clippy::too_many_arguments)]
 async fn run_retouch(
+    app: &AppHandle,
     state: &AppState,
     cfg: &Config,
     api_key: &str,
@@ -430,13 +537,26 @@ async fn run_retouch(
     custom_prompt: &str,
     aspect: &str,
     focus: &str,
+    highp_variant: &str,
     photo: &Photo,
 ) -> Result<Photo, String> {
     let started = Instant::now();
+    let is_highp = preset.id == "highp";
+    let variant_note = if is_highp {
+        format!(" · 高P方向：{}", presets::highp_variant_label(highp_variant))
+    } else {
+        String::new()
+    };
+    let aspect_label = if aspect == "original" {
+        "原幅".to_string()
+    } else {
+        aspect.to_string()
+    };
 
     // 1. Decode the working copy, apply EXIF orientation and pre-crop to the
     //    chosen aspect so before/after share one frame (same-crop comparison).
     let source = load_normalized(Path::new(&photo.stored_path))?;
+    let (src_w, src_h) = (source.width(), source.height());
     let (framed, _) = crop_to_aspect(source, aspect, focus);
     let (target_w, target_h) = (framed.width(), framed.height());
     if target_w < 32 || target_h < 32 {
@@ -444,13 +564,71 @@ async fn run_retouch(
     }
 
     let api_input = fit_within(framed.clone(), cfg.input_edge);
+    let (api_w, api_h) = (api_input.width(), api_input.height());
     let input_jpeg = encode_jpeg(&api_input, 95)?;
-    let prompt = presets::build_prompt(preset, custom_prompt, aspect);
+    let prompt = presets::build_prompt(preset, custom_prompt, aspect, highp_variant);
     let size = request_size(aspect, target_w, target_h);
     let root = cfg.api_root();
 
-    // 2. Call the external image model through New API.
+    logging::emit(
+        app,
+        &state.data_dir,
+        "info",
+        "start",
+        Some(photo),
+        format!("开始精修 · {}{}", preset.name, variant_note),
+        Some(format!(
+            "原片 {src_w}×{src_h} → 送修 {aspect_label} {target_w}×{target_h} · 上传副本 {api_w}×{api_h}（{:.0} KB） · 导出 {}/{} · 模型 {} · 协议 {}",
+            input_jpeg.len() as f64 / 1024.0,
+            cfg.export_format.to_uppercase(),
+            export_size_display(&cfg.export_size),
+            cfg.model,
+            protocol_display(&cfg.protocol),
+        )),
+    );
+    let contract_name = if is_highp {
+        if highp_variant == "unlimited" {
+            "高P · 无底线美颜契约"
+        } else {
+            "高P · CG 电影感契约（严格身份保真）"
+        }
+    } else {
+        "保真契约"
+    };
+    logging::emit(
+        app,
+        &state.data_dir,
+        "info",
+        "prompt",
+        Some(photo),
+        format!("提示词已编译 · {} 字符", prompt.chars().count()),
+        Some(format!(
+            "方案：{}{} · 规则：{} · 补充要求：{} 字符\n{}",
+            preset.name,
+            variant_note,
+            contract_name,
+            custom_prompt.chars().count(),
+            preview_chars(&prompt, 320),
+        )),
+    );
+
+    // 2. Call the external image model through New API. Protocol-layer steps
+    //    (request sent, retry, fallback, response) are streamed through `trace`.
     let client = newapi::build_client(cfg.request_timeout_secs)?;
+    let trace_app = app.clone();
+    let trace_data_dir = state.data_dir.clone();
+    let trace_photo = photo.clone();
+    let trace = move |event: TraceEvent| {
+        logging::emit(
+            &trace_app,
+            &trace_data_dir,
+            event.level,
+            event.stage,
+            Some(&trace_photo),
+            event.message,
+            event.detail,
+        );
+    };
     let generated = newapi::generate_retouch(
         &client,
         CallContext {
@@ -462,12 +640,36 @@ async fn run_retouch(
             size,
             image_jpeg: &input_jpeg,
             cancel: &state.cancel,
+            trace: &trace,
         },
     )
     .await?;
+    let actual_protocol = if generated.protocol == "chat" {
+        "Chat 兼容"
+    } else {
+        "Images API"
+    };
+
+    logging::emit(
+        app,
+        &state.data_dir,
+        "info",
+        "result",
+        Some(photo),
+        "模型返回图片已接收，开始整理成片",
+        Some(format!(
+            "实际协议：{} · 返回图片 {:.0} KB · 目标画幅 {} · 导出 {}/{}",
+            actual_protocol,
+            generated.bytes.len() as f64 / 1024.0,
+            aspect_label,
+            cfg.export_format.to_uppercase(),
+            export_size_display(&cfg.export_size),
+        )),
+    );
 
     // 3. Normalise geometry and apply the requested export size.
     let raw_output = load_from_bytes(&generated.bytes)?;
+    let (raw_w, raw_h) = (raw_output.width(), raw_output.height());
     let (mut output, _) = crop_to_ratio(raw_output, target_w, target_h, "center");
     output = match cfg.export_size.as_str() {
         "original" => {
@@ -504,6 +706,27 @@ async fn run_retouch(
     }
     save_export(&output, &output_path, ext, cfg.jpeg_quality)?;
 
+    let file_name = output_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string());
+    let file_kb = fs::metadata(&output_path)
+        .map(|m| m.len() as f64 / 1024.0)
+        .unwrap_or(0.0);
+    logging::emit(
+        app,
+        &state.data_dir,
+        "success",
+        "save",
+        Some(photo),
+        format!("成片已保存：{file_name}"),
+        Some(format!(
+            "模型原始返回 {raw_w}×{raw_h} → 成片 {out_w}×{out_h} · {} · {:.0} KB · 已写入成片目录（不覆盖原片）",
+            ext.to_uppercase(),
+            file_kb
+        )),
+    );
+
     // 5. Refresh previews: "before" is the same-crop source, "after" is the final.
     save_preview_pair(&state.previews_dir, &photo.id, "before", &framed)?;
     save_preview_pair(&state.previews_dir, &photo.id, "after", &output)?;
@@ -519,6 +742,7 @@ async fn run_retouch(
     updated.custom_prompt = custom_prompt.to_string();
     updated.aspect = aspect.to_string();
     updated.crop_focus = focus.to_string();
+    updated.highp_variant = clean_highp_variant(highp_variant);
     updated.prompt_used = Some(prompt.clone());
     updated.output_path = Some(output_path_string.clone());
     updated.output_width = Some(out_w);
@@ -540,6 +764,22 @@ async fn run_retouch(
         prompt,
     });
     attach_all_previews(&state.previews_dir, &mut updated);
+    logging::emit(
+        app,
+        &state.data_dir,
+        "success",
+        "done",
+        Some(photo),
+        format!("精修完成 · 总耗时 {:.1}s", duration_ms as f64 / 1000.0),
+        Some(format!(
+            "方案：{}{} · 模型：{} · 实际协议：{} · 输出：{out_w}×{out_h} · 历史版本：{}",
+            preset.name,
+            variant_note,
+            cfg.model,
+            actual_protocol,
+            updated.versions.len(),
+        )),
+    );
     Ok(updated)
 }
 
@@ -547,6 +787,7 @@ async fn run_retouch(
 pub async fn retouch_photo(
     req: RetouchRequest,
     state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<Photo, String> {
     let cfg = lock_config(&state)?;
     let root = cfg.api_root();
@@ -572,6 +813,7 @@ pub async fn retouch_photo(
         "bottom" => "bottom".to_string(),
         _ => "center".to_string(),
     };
+    let highp_variant = clean_highp_variant(&req.highp_variant);
     let custom_prompt = clean_prompt(&req.custom_prompt);
 
     // Mark the item as processing and persist the chosen options before the
@@ -591,6 +833,7 @@ pub async fn retouch_photo(
         photo.custom_prompt = custom_prompt.clone();
         photo.aspect = aspect.clone();
         photo.crop_focus = focus.clone();
+        photo.highp_variant = highp_variant.clone();
         let snapshot = photo.clone();
         let _ = save_library(&state.data_dir, &photos);
         snapshot
@@ -598,6 +841,7 @@ pub async fn retouch_photo(
 
     let state_ref: &AppState = &state;
     let result = run_retouch(
+        &app,
         state_ref,
         &cfg,
         &api_key,
@@ -605,6 +849,7 @@ pub async fn retouch_photo(
         &custom_prompt,
         &aspect,
         &focus,
+        &highp_variant,
         &snapshot,
     )
     .await;
@@ -623,6 +868,27 @@ pub async fn retouch_photo(
             Ok(updated)
         }
         Err(message) => {
+            if message == CANCELLED_MARKER {
+                logging::emit(
+                    &app,
+                    &state.data_dir,
+                    "warn",
+                    "cancel",
+                    Some(&snapshot),
+                    format!("已停止 · {}", snapshot.name),
+                    Some("在途请求已中止，本张照片恢复为待修状态，未生成成片。".to_string()),
+                );
+            } else {
+                logging::emit(
+                    &app,
+                    &state.data_dir,
+                    "error",
+                    "error",
+                    Some(&snapshot),
+                    format!("精修失败 · {}", snapshot.name),
+                    Some(message.clone()),
+                );
+            }
             if let Ok(mut photos) = state.photos.lock() {
                 if let Some(slot) = photos.iter_mut().find(|p| p.id == req.photo_id) {
                     if message == CANCELLED_MARKER {
@@ -689,4 +955,9 @@ pub fn open_file_location(path: String) -> Result<(), String> {
         return Err("文件不存在，可能已被移动或删除。".to_string());
     }
     reveal_in_explorer(&target)
+}
+
+#[tauri::command]
+pub fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
+    logging::clear_logs(&state.data_dir)
 }

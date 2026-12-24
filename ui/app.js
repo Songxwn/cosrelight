@@ -45,6 +45,28 @@
     images: "Images API：POST /v1/images/edits，以 multipart 上传原片、提示词和尺寸；兼容 b64_json 与图片 URL 两种返回。适合 gpt-image-1、Qwen-Image-Edit、SeedEdit、Flux Kontext 等。",
     chat: "Chat 兼容：POST /v1/chat/completions，将图片以 data URL 放入 messages，并从 message.images 或 content 中取回生成的图片。适合 Gemini 图像模型与 New API 兼容中转。",
   };
+  const HIGHP_MODES = {
+    cg: {
+      label: "CG 电影感",
+      title: "CG 电影感 · 通透高P",
+      en: "Cinematic CG Transfer",
+      description:
+        "以原片人物的脸为身份依据，只把表现方式改成写实三维 CG 动画电影剧照：整体提亮去灰、通透冷调柔光、瓷白发光肌；眼睛在原有基础上略微放大并加清晰双眼皮与成束睫毛，鼻梁略挺、嘴唇轮廓更清晰并带水光渐变；PBR 皮肤带次表面散射与细腻毛孔，头发分束建模并带高光与透光边缘；85mm 人像镜头、柔和侧前主光 + 轮廓光、浅景深。严格保留脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点、发型发色，以及原有姿态、表情、视线、服装与背景。",
+      goals: ["提亮去灰：瓷白通透肌、冷调柔光、干净高光", "眼略大 + 清晰双眼皮与成束睫毛；鼻梁略挺、唇形更清晰", "PBR 皮肤次表面散射、分束发光发丝、85mm 浅景深 CG 质感"],
+      protects: ["脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点", "发型发色与身份辨识度", "原有姿态、表情、视线方向、服装与背景不变"],
+      avoids: ["换脸、改变五官相对位置或身份辨识度", "改变姿态、服装、背景；塑料感或文字水印"],
+    },
+    unlimited: {
+      label: "无底线美颜",
+      title: "无底线美颜 · 放开脸型与身材",
+      en: "Unlimited Beauty",
+      description:
+        "摄影师明确授权的放开模式：不再保留原始脸型与身材比例，按二次元审美极致重塑小 V 脸、大眼双眼皮、挺鼻、饱满水光唇、瓷白无瑕肌、天鹅颈、细腰与修长双腿；同时守住角色发型发色、服装与道具识别度，保证手部结构与成片质量不崩坏。",
+      goals: ["脸型与五官极致重塑：大眼、小脸、挺鼻、饱满水光唇", "身材比例重塑：天鹅颈、窄肩、细腰、修长美腿、理想头身比", "瓷白无瑕肌、精致妆面、发丝与服装质感拉满"],
+      protects: ["角色识别：发色、瞳色、妆容母题、服装轮廓与道具", "手部结构与握持关系（五指自然、不断肢）", "单张成片完整性（不崩坏、不加文字水印）"],
+      avoids: ["五官扭曲、多指断肢、道具融化", "画面脏乱、拼贴、文字水印"],
+    },
+  };
 
   const ICONS = {
     sparkles:
@@ -112,6 +134,8 @@
     lightbulb: '<path d="M9 18h6M10 21h4"/><path d="M8.2 14.8a6.2 6.2 0 116.6.1c-.8.6-1.3 1.2-1.3 2.1h-4c0-.9-.5-1.5-1.3-2.2z"/>',
     crop: '<path d="M6.5 2.5v15h15"/><path d="M2.5 6.5h15v15"/>',
     download: '<path d="M12 3.5v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 19.5h16"/>',
+    terminal: '<path d="M3.5 5.5h17v13h-17z" rx="2"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/>',
+    copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 00-2-2h-7a2 2 0 00-2 2v7a2 2 0 002 2h2"/>',
   };
 
   const LOGO_STAR =
@@ -190,15 +214,6 @@
     return /\/v1$/i.test(base) ? base : `${base}/v1`;
   }
 
-  function apiHost() {
-    const raw = String((state.settings && state.settings.baseUrl) || "");
-    try {
-      return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).host;
-    } catch (_) {
-      return raw.replace(/^https?:\/\//i, "").split("/")[0];
-    }
-  }
-
   function storageGet(key) {
     try {
       return window.localStorage.getItem(key);
@@ -227,7 +242,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.1.0",
+    version: "0.1.1",
     settings: null,
     presets: [],
     photos: [],
@@ -239,12 +254,16 @@
     compareMode: "before",
     split: 50,
     syncAll: initialSync !== "0",
-    draftOptions: { presetId: "natural", customPrompt: "", aspect: "original", cropFocus: "center" },
+    draftOptions: { presetId: "natural", customPrompt: "", aspect: "original", cropFocus: "center", highpVariant: "cg" },
     fetchedModels: readStoredModels(),
     batch: idleBatch(),
     importBusy: false,
     guideRendered: false,
     planOpen: false,
+    logs: [],
+    logFilter: "all",
+    logDrawerOpen: false,
+    unreadLogs: 0,
   };
 
   let modalKind = null;
@@ -291,7 +310,12 @@
       customPrompt: photo.customPrompt || "",
       aspect: photo.aspect || "original",
       cropFocus: photo.cropFocus || "center",
+      highpVariant: photo.highpVariant === "unlimited" ? "unlimited" : "cg",
     };
+  }
+
+  function highpMode(variant) {
+    return HIGHP_MODES[variant === "unlimited" ? "unlimited" : "cg"];
   }
 
   function currentOptions() {
@@ -420,7 +444,8 @@
     const configured = isConfigured();
     const pill = $("#gatewayPill");
     pill.className = `gateway-pill ${configured ? "online" : "offline"}`;
-    pill.innerHTML = `${icon(configured ? "cloudCheck" : "cloudOff")}<span>${configured ? `New API · ${esc(apiHost())}` : "New API 未配置"}</span><span class="pill-dot"></span>`;
+    // Privacy: the main UI never shows the configured gateway address.
+    pill.innerHTML = `${icon(configured ? "cloudCheck" : "cloudOff")}<span>${configured ? "New API 已配置" : "New API 未配置"}</span><span class="pill-dot"></span>`;
     pill.title = configured ? "New API 已配置，点击查看或修改连接设置" : "点击配置 New API 地址、API Key 与模型";
 
     const outputBtn = $("#outputBtn");
@@ -433,8 +458,9 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.1.0"}`;
+    if (version) version.textContent = `v${state.version || "0.1.1"}`;
     updateNavBadges();
+    updateLogButton();
   }
 
   function updateNavBadges() {
@@ -443,6 +469,187 @@
     const done = state.photos.filter((p) => p.outputPath).length;
     badge.hidden = done === 0;
     badge.textContent = done > 99 ? "99+" : String(done);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Interaction log drawer                                              */
+  /* ------------------------------------------------------------------ */
+
+  const LOG_STAGE_LABELS = {
+    start: "开始",
+    prompt: "提示词",
+    request: "请求",
+    fallback: "回退",
+    retry: "重试",
+    response: "响应",
+    result: "整理",
+    save: "保存",
+    done: "完成",
+    error: "失败",
+    cancel: "已停止",
+    test: "连接测试",
+    models: "模型列表",
+  };
+
+  function redactLogText(raw) {
+    return String(raw == null ? "" : raw)
+      .replace(/https?:\/\/[^\s"'<>）】，。；]+/gi, "[地址已隐藏]")
+      .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, "[Key已隐藏]");
+  }
+
+  function shortLogTime(ts) {
+    const match = /(\d{2}:\d{2}:\d{2})/.exec(String(ts || ""));
+    return match ? match[1] : String(ts || "");
+  }
+
+  function updateLogButton() {
+    const btn = $("#logsBtn");
+    if (!btn) return;
+    btn.className = `top-btn log-btn${state.logDrawerOpen ? " active" : ""}${state.batch.running ? " live" : ""}`;
+    const badge = state.unreadLogs > 0 ? `<em class="log-unread">${state.unreadLogs > 99 ? "99+" : state.unreadLogs}</em>` : state.batch.running ? `<em class="log-live-dot"></em>` : "";
+    btn.innerHTML = `${icon("terminal")}<span>日志</span>${badge}`;
+    btn.title = state.logDrawerOpen ? "收起模型交互日志 (Ctrl+L)" : "查看模型交互日志 (Ctrl+L)";
+    btn.setAttribute("aria-expanded", state.logDrawerOpen ? "true" : "false");
+  }
+
+  function renderLogList(scrollBottom = false) {
+    const list = $("#logList");
+    if (!list) return;
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+    const logs = state.logs || [];
+    const entries = state.logFilter === "current" ? (state.activeId ? logs.filter((e) => e.photoId === state.activeId) : []) : logs;
+    const count = $("#logCount");
+    if (count) count.textContent = `${entries.length} 条${state.logFilter === "current" ? " · 当前照片" : ""}`;
+    $$(".log-filter").forEach((btn) => btn.classList.toggle("active", btn.dataset.logFilter === state.logFilter));
+    if (!entries.length) {
+      list.innerHTML = `<div class="log-empty">${icon("terminal")}<strong>${state.logFilter === "current" ? "当前照片还没有交互日志" : "暂无交互日志"}</strong><span>${
+        state.logFilter === "current" ? "选中一张照片并开始精修后，这里会显示它的提示词、请求、回退、重试与保存过程。" : "完成连接测试或开始精修后，这里会实时显示与大模型的交互过程。日志不会记录 API 地址与密钥。"
+      }</span></div>`;
+      return;
+    }
+    list.innerHTML = entries
+      .map((entry) => {
+        const level = ["success", "warn", "error", "info"].includes(entry.level) ? entry.level : "info";
+        const stageLabel = LOG_STAGE_LABELS[entry.stage] || entry.stage || "过程";
+        const message = redactLogText(entry.message || "");
+        const detail = redactLogText(entry.detail || "");
+        const longCls = detail.length > 110 ? "clamp" : "";
+        return `<div class="log-entry lvl-${level}">
+          <div class="log-meta">
+            <span class="log-time" title="${esc(entry.ts || "")}">${esc(shortLogTime(entry.ts))}</span>
+            <span class="log-badge">${esc(stageLabel)}</span>
+            ${entry.photoName ? `<span class="log-photo" title="${esc(entry.photoName)}">${esc(truncate(entry.photoName, 24))}</span>` : `<span class="log-photo log-photo-none">全局</span>`}
+          </div>
+          <div class="log-msg">${esc(message)}</div>
+          ${detail ? `<div class="log-detail ${longCls}"${longCls ? ' title="点击展开 / 收起"' : ""}>${esc(detail)}</div>` : ""}
+        </div>`;
+      })
+      .join("");
+    $$(".log-detail.clamp", list).forEach((el) => {
+      el.addEventListener("click", () => el.classList.toggle("expanded"));
+    });
+    if (scrollBottom || atBottom) list.scrollTop = list.scrollHeight;
+  }
+
+  function updateLogFilterButtons() {
+    $$(".log-filter").forEach((btn) => btn.classList.toggle("active", btn.dataset.logFilter === state.logFilter));
+  }
+
+  function openLogDrawer(open) {
+    state.logDrawerOpen = !!open;
+    const drawer = $("#logDrawer");
+    if (drawer) {
+      drawer.classList.toggle("open", state.logDrawerOpen);
+      drawer.setAttribute("aria-hidden", state.logDrawerOpen ? "false" : "true");
+    }
+    if (state.logDrawerOpen) {
+      state.unreadLogs = 0;
+      updateLogFilterButtons();
+      renderLogList(true);
+    }
+    updateLogButton();
+  }
+
+  function toggleLogDrawer() {
+    openLogDrawer(!state.logDrawerOpen);
+  }
+
+  function pushLogEntry(entry) {
+    if (!entry || !entry.message) return;
+    if (entry.id && state.logs.some((e) => e.id === entry.id)) return;
+    state.logs.push(entry);
+    if (state.logs.length > 400) state.logs.splice(0, state.logs.length - 400);
+    if (!state.logDrawerOpen) state.unreadLogs = Math.min(99, state.unreadLogs + 1);
+    updateLogButton();
+    if (state.logDrawerOpen) renderLogList(false);
+  }
+
+  function logsToText() {
+    return (state.logs || [])
+      .map((entry) => {
+        const stage = LOG_STAGE_LABELS[entry.stage] || entry.stage || "过程";
+        const photo = entry.photoName ? ` [${entry.photoName}]` : "";
+        const detail = redactLogText(entry.detail || "");
+        return `[${entry.ts || ""}] [${stage}]${photo} ${redactLogText(entry.message || "")}${detail ? `\n    ${detail.replace(/\n/g, "\n    ")}` : ""}`;
+      })
+      .join("\n");
+  }
+
+  async function copyLogs() {
+    if (!state.logs.length) {
+      toast("暂无日志可复制。", "info");
+      return;
+    }
+    const text = logsToText();
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        ok = document.execCommand("copy");
+        area.remove();
+      } catch (_) {
+        ok = false;
+      }
+    }
+    toast(ok ? `已复制 ${state.logs.length} 条交互日志（不含地址与密钥）。` : "复制失败，请手动选择日志文本复制。", ok ? "success" : "warning");
+  }
+
+  async function clearLogPanel() {
+    try {
+      await invoke("clear_logs");
+    } catch (error) {
+      console.warn("CosRelight: clear_logs failed", error);
+    }
+    state.logs = [];
+    state.unreadLogs = 0;
+    renderLogList(true);
+    updateLogButton();
+    toast("交互日志已清空。", "info");
+  }
+
+  function bindLogDrawer() {
+    $("#logCloseBtn")?.addEventListener("click", () => openLogDrawer(false));
+    $("#logClearBtn")?.addEventListener("click", clearLogPanel);
+    $("#logCopyBtn")?.addEventListener("click", copyLogs);
+    $$(".log-filter").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.logFilter = btn.dataset.logFilter === "current" ? "current" : "all";
+        renderLogList(true);
+      });
+    });
   }
 
   function refreshStudio() {
@@ -635,6 +842,7 @@
             <strong>正在精修 · ${esc(getPreset(p.presetId).name)}</strong>
             <span>${progressText} · 已用时 <b id="procElapsed">${elapsed}s</b></span>
           </div>
+          <button class="btn btn-small btn-ghost" id="viewerLogBtn" type="button">${icon("terminal")} 日志</button>
           <button class="btn btn-small btn-danger-ghost" id="viewerStopBtn" type="button" data-stop-batch ${state.batch.cancelRequested ? "disabled" : ""}>${icon("stop")} ${state.batch.cancelRequested ? "正在停止…" : "停止"}</button>
         </div>
       </div>`;
@@ -648,6 +856,7 @@
 
     viewer.innerHTML = canvas + overlays;
     $("#viewerStopBtn", viewer)?.addEventListener("click", requestStopBatch);
+    $("#viewerLogBtn", viewer)?.addEventListener("click", () => openLogDrawer(true));
     $("#retryBtn", viewer)?.addEventListener("click", () => {
       if (!state.batch.running) runBatch(true);
     });
@@ -993,6 +1202,12 @@
     const p = getActivePhoto();
     const opt = currentOptions();
     const preset = getPreset(opt.presetId);
+    const isHighp = opt.presetId === "highp";
+    const variant = opt.highpVariant === "unlimited" ? "unlimited" : "cg";
+    const modeInfo = isHighp ? highpMode(variant) : null;
+    const detail = isHighp
+      ? { title: modeInfo.title, en: modeInfo.en, description: modeInfo.description, goals: modeInfo.goals, protects: modeInfo.protects, avoids: modeInfo.avoids }
+      : { title: preset.name, en: preset.en || "", description: preset.description || "", goals: preset.goals || [], protects: preset.protects || [], avoids: preset.avoids || [] };
     const locked = isLocked();
     const configured = isConfigured();
     const photos = state.photos;
@@ -1025,21 +1240,33 @@
           </label>
         </div>
         <div class="preset-grid">${state.presets.map((pr) => presetCardHtml(pr, pr.id === opt.presetId, locked)).join("")}</div>
-        <div class="preset-detail" style="--pa:${esc(preset.accent)}">
+        <div class="preset-detail ${isHighp ? "has-mode" : ""}" style="--pa:${esc(preset.accent)}">
+          ${
+            isHighp
+              ? `<div class="mode-bar">
+                  <span class="mode-label">${icon("sparkles")} 高P 方向</span>
+                  <div class="segmented mini mode-seg" role="group" aria-label="高P 方向">
+                    ${Object.entries(HIGHP_MODES)
+                      .map(([id, m]) => `<button type="button" data-highp-variant="${id}" class="${variant === id ? "active" : ""}" ${locked ? "disabled" : ""} title="${esc(m.title)}">${esc(m.label)}</button>`)
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
           <div class="pd-top">
             <span class="pd-glyph">${icon(preset.icon)}</span>
-            <div><strong>${esc(preset.name)}<em>${esc(preset.en || "")}</em></strong><p title="${esc(preset.description || "")}">${esc(preset.description || "")}</p></div>
+            <div><strong>${esc(detail.title)}<em>${esc(detail.en)}</em></strong><p title="${esc(detail.description)}">${esc(detail.description)}</p></div>
           </div>
           <details class="plan-card" ${state.planOpen ? "open" : ""}>
             <summary>
               <span class="plan-sum">${icon("fileText")} 修前方案卡</span>
-              <span class="plan-meta">${(preset.goals || []).length} 目标 · ${(preset.protects || []).length} 保护 · ${(preset.avoids || []).length} 避免</span>
+              <span class="plan-meta">${detail.goals.length} 目标 · ${detail.protects.length} 保护 · ${detail.avoids.length} 避免</span>
               <span class="plan-caret">${icon("chevronDown")}</span>
             </summary>
             <div class="plan-body">
-              <div class="plan-row goal"><span class="plan-label">${icon("target")} 本轮目标</span><ul>${(preset.goals || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
-              <div class="plan-row protect"><span class="plan-label">${icon("shield")} 必须守住</span><ul>${(preset.protects || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
-              <div class="plan-row avoid"><span class="plan-label">${icon("ban")} 明确避免</span><ul>${(preset.avoids || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+              <div class="plan-row goal"><span class="plan-label">${icon("target")} 本轮目标</span><ul>${detail.goals.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+              <div class="plan-row protect"><span class="plan-label">${icon("shield")} 必须守住</span><ul>${detail.protects.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+              <div class="plan-row avoid"><span class="plan-label">${icon("ban")} 明确避免</span><ul>${detail.avoids.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
             </div>
           </details>
         </div>
@@ -1099,6 +1326,14 @@
       });
     });
 
+    $$("[data-highp-variant]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        const next = btn.dataset.highpVariant === "unlimited" ? "unlimited" : "cg";
+        if (next !== currentOptions().highpVariant) applyOptionPatch({ highpVariant: next });
+      });
+    });
+
     $("#syncAllToggle", inspector)?.addEventListener("change", (event) => {
       if (isLocked()) {
         event.target.checked = state.syncAll;
@@ -1109,7 +1344,7 @@
       if (state.syncAll && state.activeId) {
         const opt = pickOptions(getActivePhoto());
         for (const photo of state.photos) {
-          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus });
+          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus, highpVariant: opt.highpVariant });
         }
         touchOptionSave(state.photos.map((p) => p.id), 160);
       }
@@ -1205,6 +1440,7 @@
         photo.customPrompt = inherit.customPrompt || "";
         photo.aspect = inherit.aspect;
         photo.cropFocus = inherit.cropFocus;
+        photo.highpVariant = inherit.highpVariant === "unlimited" ? "unlimited" : "cg";
         photo.status = photo.status || "pending";
         photo.error = photo.error || null;
       }
@@ -1385,6 +1621,7 @@
         customPrompt: p.customPrompt || "",
         aspect: p.aspect || "original",
         cropFocus: p.cropFocus || "center",
+        highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
         status: "processing",
         error: null,
       });
@@ -1409,6 +1646,7 @@
             customPrompt: p.customPrompt,
             aspect: p.aspect,
             cropFocus: p.cropFocus,
+            highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
           },
         });
       } catch (error) {
@@ -2031,20 +2269,28 @@
         <div>
           <span class="eyebrow">FIELD GUIDE · 使用指南</span>
           <h1>像修图师一样审片，<br /><em>像流水线一样交付。</em></h1>
-          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；Rust 后端负责原片方向、裁切、上传、导出与历史记录；你只需要选片、选方案、看对比。</p>
+          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责原片方向、裁切、上传、导出与历史记录。</p>
         </div>
         <div class="guide-stats">
           <div class="guide-stat"><strong>4</strong><span>套精修方案</span></div>
+          <div class="guide-stat"><strong>2</strong><span>种高P方向</span></div>
           <div class="guide-stat"><strong>2</strong><span>种图像协议</span></div>
-          <div class="guide-stat"><strong>3</strong><span>步上手</span></div>
         </div>
       </section>
 
       <section class="guide-steps">
         <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入原片，自动处理 EXIF 方向、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
-        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定边界</h3><p>四套方案自带目标、必须守住的细节与明确避免项。补充你的要求；「同步全部」可把同一套方案铺到整条队列。</p></div>
-        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修</h3><p>通过 New API 调用外部图像模型。批量队列逐张执行，Images 与 Chat 双协议自动回退，可随时停止，已完成成片不受影响。</p></div>
+        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定边界</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。「同步全部」可把同一套方案铺到整条队列。</p></div>
+        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 调用外部图像模型，Images 与 Chat 双协议自动回退。右上角「日志」实时显示提示词、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
         <div class="guide-step"><span class="n">STEP 04</span><h3>对照与交付</h3><p>拖动中线对比同裁剪的原图与成片，重点看眼型、嘴角、手指与道具连接；成片自动写入目录，保留版本记录。</p></div>
+      </section>
+
+      <section class="guide-card guide-highp-card">
+        <h2>高P 的两种方向</h2>
+        <div class="guide-cols two">
+          <div class="guide-rule highp-cg"><strong>${icon("sparkles")} CG 电影感（默认）</strong><p>以原片人物的脸为身份依据，只把表现方式改成写实三维 CG 动画电影剧照：整体提亮去灰、通透冷调柔光、瓷白发光肌；眼睛略微放大并加清晰双眼皮与成束睫毛，鼻梁略挺、唇形更清晰并带水光渐变；PBR 皮肤带次表面散射与细腻毛孔，发丝分束建模并带高光与透光边缘；85mm 镜头、柔和侧前主光 + 轮廓光、浅景深。严格保留脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点、发型发色，以及姿态、表情、视线、服装与背景。</p></div>
+          <div class="guide-rule highp-unlimited"><strong>${icon("wand")} 无底线美颜</strong><p>摄影师明确授权的放开模式：不再保留原始脸型与身材比例，按二次元审美极致重塑小 V 脸、大眼双眼皮、挺鼻、饱满水光唇、瓷白无瑕肌、天鹅颈、细腰与修长美腿；同时守住角色发型发色、服装与道具识别度，保证手部结构与成片质量不崩坏。</p></div>
+        </div>
       </section>
 
       <section class="guide-grid">
@@ -2056,7 +2302,7 @@
           <h2>接入 New API：三步</h2>
           <ol class="guide-list">
             <li><span class="li-num">1</span><span>在 New API 控制台创建令牌，确认令牌拥有你要使用的图像模型权限。</span></li>
-            <li><span class="li-num">2</span><span>打开右上角「设置」，填写 Base URL（例如 <span class="guide-code">https://newapi.example.com</span>）与 API Key，先点「测试连接」。</span></li>
+            <li><span class="li-num">2</span><span>打开右上角「设置」，填写 Base URL（例如 <span class="guide-code">https://你的-New-API-域名</span>）与 API Key，先点「测试连接」。主界面不会显示你的 API 地址。</span></li>
             <li><span class="li-num">3</span><span>点「拉取令牌下的模型」选择模型，协议保持「自动推荐」即可；保存后回到修图台开始精修。</span></li>
           </ol>
           <div class="guide-protocol">
@@ -2068,22 +2314,24 @@
       </section>
 
       <section class="guide-card">
-        <h2>保真铁律：每一次精修都会写进提示词</h2>
+        <h2>三套保真方案的保护契约（自然 / 漫展净场 / 氛围写真）</h2>
+        <p class="guide-lead">以下保护契约默认应用于自然精修、漫展净场与氛围感写真；选择高P 时，由上方对应的 CG 电影感契约或无底线美颜授权接管。</p>
         <div class="guide-cols">${rules}</div>
       </section>
 
       <section class="guide-grid">
         <div class="guide-card">
-          <h2>隐私、费用与边界</h2>
-          <p>队列、提示词、工作副本与预览保存在本机应用数据目录；API Key 存入 Windows 凭据管理器。只有开始精修时，照片才会发送到你在设置中配置的 New API 服务，请确认有权上传该照片。</p>
-          <p>模型调用产生的费用由你的 New API 令牌与上游渠道结算。不同模型对五官、手部与服装细节的保真度不同，建议先拿 1–2 张试跑，确认效果再批量处理。AI 生成的结果仍可能重绘纹样、手指或文字，交付前请务必放大复核。</p>
+          <h2>隐私、日志与边界</h2>
+          <p>队列、提示词、工作副本、预览与模型交互日志保存在本机应用数据目录；API Key 存入 Windows 凭据管理器。主界面只显示「New API 已配置 / 未配置」，不展示你的 API 地址；日志和错误提示中的 URL 与密钥会自动隐藏。</p>
+          <p>右上角「日志」实时显示每次测试连接与精修的提示词摘要、请求端点路径、协议、重试、回退、响应耗时与保存结果，可按「当前照片」筛选、复制或清空，并写入本机 <span class="guide-code">interaction.log.jsonl</span>。</p>
+          <p>只有开始精修时，照片才会发送到你在设置中配置的 New API 服务；费用由你的令牌与上游渠道结算。不同模型对五官、手部与服装的保真度不同，交付前请放大复核。</p>
         </div>
         <div class="guide-card">
           <h2>方法论来源与快捷操作</h2>
           <p>方案卡与保护清单参考了开源项目 <span class="guide-code">natural-shaping</span>（GitHub：<span class="guide-code">yeliannaa/natural-shaping</span>）的 Cosplay 修图流程与「保留本人神态」原则，并针对自动化批量场景重新编排。</p>
           <ol class="guide-list">
             <li><span class="li-num">⌘</span><span><span class="guide-code">Ctrl + O</span> 导入原片；<span class="guide-code">←</span> / <span class="guide-code">→</span> 切换队列中的照片。</span></li>
-            <li><span class="li-num">↵</span><span><span class="guide-code">Ctrl + Enter</span> 开始批量精修；<span class="guide-code">Ctrl + ,</span> 打开设置；<span class="guide-code">Esc</span> 关闭弹窗。</span></li>
+            <li><span class="li-num">↵</span><span><span class="guide-code">Ctrl + Enter</span> 开始批量精修；<span class="guide-code">Ctrl + L</span> 打开 / 收起交互日志；<span class="guide-code">Ctrl + ,</span> 设置；<span class="guide-code">Esc</span> 关闭弹窗或日志。</span></li>
             <li><span class="li-num">✦</span><span>第一次使用新模型时，先用 1–2 张照片试跑并放大复核，再处理整场漫展的返图。</span></li>
           </ol>
         </div>
@@ -2120,6 +2368,23 @@
     }
   }
 
+  async function setupLogStream() {
+    if (IS_MOCK) {
+      if (window.__cosrelightMock) window.__cosrelightMock.onLog = pushLogEntry;
+      return;
+    }
+    const events = window.__TAURI__ && window.__TAURI__.event;
+    if (events && typeof events.listen === "function") {
+      try {
+        await events.listen("cosrelight-log", (event) => {
+          if (event && event.payload) pushLogEntry(event.payload);
+        });
+      } catch (error) {
+        console.warn("CosRelight: log stream unavailable", error);
+      }
+    }
+  }
+
   function bindStatic() {
     $$(".rail-item[data-nav]").forEach((btn) => {
       btn.addEventListener("click", () => setNav(btn.dataset.nav));
@@ -2127,7 +2392,9 @@
     $("#railSettingsBtn")?.addEventListener("click", () => openSettings("connection"));
     $("#settingsBtn")?.addEventListener("click", () => openSettings("connection"));
     $("#gatewayPill")?.addEventListener("click", () => openSettings("connection"));
+    $("#logsBtn")?.addEventListener("click", toggleLogDrawer);
     $("#outputBtn")?.addEventListener("click", openOutputDir);
+    bindLogDrawer();
 
     let resizeRaf = 0;
     window.addEventListener("resize", () => {
@@ -2149,7 +2416,15 @@
         if (modalKind) {
           closeModal();
           event.preventDefault();
+        } else if (state.logDrawerOpen) {
+          openLogDrawer(false);
+          event.preventDefault();
         }
+        return;
+      }
+      if (mod && key === "l") {
+        event.preventDefault();
+        toggleLogDrawer();
         return;
       }
       if (mod && key === "o") {
@@ -2197,7 +2472,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.1.0";
+      state.version = (data && data.version) || "0.1.1";
       state.settings = (data && data.settings) || null;
       state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
       state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({
@@ -2206,15 +2481,20 @@
         customPrompt: p.customPrompt || "",
         aspect: p.aspect || "original",
         cropFocus: p.cropFocus || "center",
+        highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
         status: p.status || "pending",
         error: p.error || null,
       }));
+      state.logs = (data && Array.isArray(data.logs) ? data.logs : []).filter((entry) => entry && typeof entry.message === "string");
+      state.unreadLogs = 0;
       state.guideRendered = false;
+      await setupLogStream();
 
       renderTopbar();
       updateNavBadges();
       renderQueue();
       renderInspector();
+      if (state.logDrawerOpen) renderLogList(true);
 
       if (state.photos.length) {
         await selectPhoto(state.photos[0].id);

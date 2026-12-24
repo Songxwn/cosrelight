@@ -81,6 +81,10 @@ pub struct Photo {
     pub aspect: String,
     #[serde(default = "default_focus")]
     pub crop_focus: String,
+    /// High-P direction: `"cg"` (identity-locked cinematic CG transfer, default)
+    /// or `"unlimited"` (explicitly authorized unrestricted face/body beauty).
+    #[serde(default = "default_highp_variant")]
+    pub highp_variant: String,
     #[serde(default)]
     pub prompt_used: Option<String>,
     #[serde(default)]
@@ -128,6 +132,7 @@ impl Photo {
             custom_prompt: String::new(),
             aspect: default_aspect(),
             crop_focus: default_focus(),
+            highp_variant: default_highp_variant(),
             prompt_used: None,
             output_path: None,
             output_width: None,
@@ -151,6 +156,7 @@ impl Photo {
             custom_prompt: self.custom_prompt.clone(),
             aspect: self.aspect.clone(),
             crop_focus: self.crop_focus.clone(),
+            highp_variant: self.highp_variant.clone(),
         }
     }
 }
@@ -167,6 +173,10 @@ fn default_focus() -> String {
     "center".to_string()
 }
 
+fn default_highp_variant() -> String {
+    "cg".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoOptions {
@@ -178,6 +188,8 @@ pub struct PhotoOptions {
     pub aspect: String,
     #[serde(default = "default_focus")]
     pub crop_focus: String,
+    #[serde(default = "default_highp_variant")]
+    pub highp_variant: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -213,6 +225,8 @@ pub struct RetouchRequest {
     pub aspect: String,
     #[serde(default = "default_focus")]
     pub crop_focus: String,
+    #[serde(default = "default_highp_variant")]
+    pub highp_variant: String,
 }
 
 /// Non-secret settings sent to the webview.
@@ -270,6 +284,25 @@ pub struct TestResult {
     pub message: String,
 }
 
+/// One step of an interaction with the external model gateway. Entries are
+/// streamed to the UI and persisted locally; they never contain API secrets or
+/// the gateway address.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub id: String,
+    pub ts: String,
+    pub level: String,
+    pub stage: String,
+    #[serde(default)]
+    pub photo_id: Option<String>,
+    #[serde(default)]
+    pub photo_name: Option<String>,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
@@ -277,4 +310,5 @@ pub struct Bootstrap {
     pub settings: PublicSettings,
     pub presets: Vec<Preset>,
     pub library: Vec<Photo>,
+    pub logs: Vec<LogEntry>,
 }

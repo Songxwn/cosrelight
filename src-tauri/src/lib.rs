@@ -2,6 +2,7 @@ mod commands;
 mod config;
 mod image_ops;
 mod library;
+mod logging;
 mod models;
 mod newapi;
 mod presets;
@@ -79,6 +80,7 @@ pub fn run() {
             commands::retouch_photo,
             commands::open_output_dir,
             commands::open_file_location,
+            commands::clear_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CosRelight");

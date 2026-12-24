@@ -29,16 +29,16 @@
       id: "highp",
       slug: "highp",
       name: "高P 成片",
-      en: "Editorial High-P",
-      tagline: "重设场光 · 妆造强化 · 正片交付",
+      en: "High-P · CG & Unlimited",
+      tagline: "CG 电影感 · 无底线美颜",
       description:
-        "用电影感主光与轮廓光重设人物和场光，强化妆面、发丝与材质层次，做出能当正片的高完成度成片，同时守住本人神态。",
+        "两种高P方向：CG 电影感（默认）以原片人物为身份依据，把照片渲染成写实三维 CG 动画电影剧照——通透提亮、瓷白发光肌、眼睛略大并加双眼皮与成束睫毛、鼻梁略挺、唇形更清晰、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深，同时严格保留脸型轮廓、五官比例、痣与特征点、姿态、服装与背景；无底线美颜则放开脸型与身材比例，按二次元审美极致重塑。",
       accent: "#ff7eb6",
       icon: "sparkles",
-      tags: ["正片", "重打光", "高完成度"],
-      goals: ["设计柔和主光、轮廓光与明暗层次", "强化眼妆、唇妆与发丝高光", "统一角色色板，拉开人物与背景"],
-      protects: ["头向、眼距、眼睑与唇缝", "角色标记、服装剪裁与纹样", "手部透视、道具与接触阴影"],
-      avoids: ["统一圆亮眼、缩鼻、尖下巴", "过度 HDR、油腻高光与假脸"],
+      tags: ["高P", "CG 电影感", "无底线美颜"],
+      goals: ["提亮去灰：瓷白通透肌、冷调柔光、干净高光", "眼略大 + 清晰双眼皮与成束睫毛，鼻梁略挺、唇更清晰", "PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深"],
+      protects: ["脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点", "发型发色与身份辨识度；姿态、表情、视线不变", "服装、背景与角色道具不变"],
+      avoids: ["换脸或改变五官相对位置", "改变姿态、服装、背景或添加文字水印"],
     },
     {
       id: "convention",
@@ -74,6 +74,30 @@
 
   let counter = 0;
   let cancelled = false;
+  let logSeq = 0;
+  const api = { isMock: true, onLog: null };
+
+  function nowFull() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function emitLog(level, stage, message, detail = null, photo = null) {
+    if (typeof api.onLog !== "function") return;
+    logSeq += 1;
+    api.onLog({
+      id: `mock-log-${Date.now()}-${logSeq}`,
+      ts: nowFull(),
+      level,
+      stage,
+      photoId: photo ? photo.id : null,
+      photoName: photo ? photo.name : null,
+      message,
+      detail,
+    });
+  }
+
+  const HIGHP_LABEL = { cg: "CG 电影感", unlimited: "无底线美颜" };
 
   const settings = {
     baseUrl: "https://newapi.example.com",
@@ -264,10 +288,11 @@
   const handlers = {
     async get_bootstrap() {
       return {
-        version: "0.1.0",
+        version: "0.1.1",
         settings: { ...settings },
         presets: PRESETS,
         library: library.map((item) => toUi(item)),
+        logs: [],
       };
     },
 
@@ -297,13 +322,23 @@
     async test_connection({ input }) {
       const base = (input.baseUrl || settings.baseUrl || "").trim();
       const key = (input.apiKey || "").trim() || (settings.hasApiKey && !input.clearApiKey ? "saved" : "");
-      if (!base) throw "请先填写 New API 地址，例如 https://your-newapi.example.com";
-      if (!key) throw "请先填写 API Key（sk-...）";
-      if (/fail|invalid/i.test(base)) throw "无法连接 New API 服务器，请检查 Base URL、网络或代理设置。";
-      if (/bad|invalid/i.test(key)) throw "API Key 无效或已过期（HTTP 401）: Invalid token";
+      const fail = (message) => {
+        emitLog("error", "test", "New API 连接测试失败", message);
+        throw message;
+      };
+      if (!base) fail("请先填写 New API 地址，例如 https://your-newapi.example.com");
+      if (!key) fail("请先填写 API Key（sk-...）");
+      if (/fail|invalid/i.test(base)) fail("无法连接 New API 服务器，请检查网络、代理与 New API 设置。");
+      if (/bad|invalid/i.test(key)) fail("API Key 无效或已过期（HTTP 401）: Invalid token");
       await delay(720);
       const model = (input.model || settings.model || "").trim();
       const matched = MODELS.includes(model);
+      emitLog(
+        "success",
+        "test",
+        "New API 连接测试成功",
+        `GET /v1/models · ${MODELS.length} 个可用模型 · 耗时 286 ms · 测试模型：${model}（${matched ? "当前模型在可用列表中" : "当前模型不在返回列表中，请确认模型名或令牌权限"}）`
+      );
       return {
         ok: true,
         latencyMs: 286,
@@ -318,8 +353,12 @@
     async list_models({ input }) {
       const base = (input.baseUrl || settings.baseUrl || "").trim();
       const key = (input.apiKey || "").trim() || (settings.hasApiKey ? "saved" : "");
-      if (!base || !key) throw "请先填写 New API 地址与 API Key。";
+      if (!base || !key) {
+        emitLog("error", "models", "拉取模型列表失败", "请先填写 New API 地址与 API Key。");
+        throw "请先填写 New API 地址与 API Key。";
+      }
       await delay(620);
+      emitLog("info", "models", `模型列表已拉取 · ${MODELS.length} 个可用模型`, `GET /v1/models · 示例：${MODELS.slice(0, 6).join("、")}`);
       return MODELS;
     },
 
@@ -360,6 +399,7 @@
           customPrompt: "",
           aspect: "original",
           cropFocus: "center",
+          highpVariant: "cg",
           promptUsed: null,
           outputPath: null,
           outputWidth: null,
@@ -386,8 +426,13 @@
           item.customPrompt = options.customPrompt;
           item.aspect = options.aspect;
           item.cropFocus = options.cropFocus;
+          item.highpVariant = options.highpVariant === "unlimited" ? "unlimited" : "cg";
         }
       }
+    },
+
+    async clear_logs() {
+      return null;
     },
 
     async remove_photo({ id }) {
@@ -420,21 +465,69 @@
     async retouch_photo({ req }) {
       const item = library.find((p) => p.id === req.photoId);
       if (!item) throw "照片不在队列中，可能已被移除。";
+      const preset = PRESETS.find((p) => p.id === req.presetId) || PRESETS[0];
+      const pv = req.highpVariant === "unlimited" ? "unlimited" : "cg";
+      const isHighp = preset.id === "highp";
+      const variantNote = isHighp ? ` · 高P方向：${HIGHP_LABEL[pv]}` : "";
+      const aspectLabel = !req.aspect || req.aspect === "original" ? "原幅" : req.aspect;
+      const protoLabel = (p) => (p === "chat" ? "Chat 兼容" : "Images API");
+
+      emitLog(
+        "info",
+        "start",
+        `开始精修 · ${preset.name}${variantNote}`,
+        `送修 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}/${settings.exportSize === "native" ? "模型原尺寸" : settings.exportSize} · 模型 ${settings.model} · 协议 ${settings.protocol === "auto" ? "自动推荐" : protoLabel(settings.protocol)}`,
+        item
+      );
+      emitLog(
+        "info",
+        "prompt",
+        `提示词已编译 · ${isHighp ? 3650 : 2100} 字符（浏览器演示为模拟数值）`,
+        `方案：${preset.name}${variantNote} · 规则：${isHighp ? (pv === "unlimited" ? "高P · 无底线美颜契约" : "高P · CG 电影感契约（严格身份保真）") : "保真契约"} · 补充要求：${(req.customPrompt || "").trim().length} 字符\n[browser preview mock] ${preset.name}${variantNote}`,
+        item
+      );
+
+      const modelLower = String(settings.model || "").toLowerCase();
+      const preferredChat = settings.protocol === "chat" || (settings.protocol === "auto" && (modelLower.includes("gemini") || modelLower.includes("banana")));
+      const fallbackChat = !preferredChat && modelLower.includes("fallback");
+      let actualProtocol = preferredChat ? "chat" : "images";
+
+      const sendRequestLog = (protocol, retryNote = "") => {
+        if (protocol === "chat") {
+          emitLog("info", "request", `Chat ${retryNote}请求已发送：POST /v1/chat/completions`, `application/json · model=${settings.model} · modalities=["image","text"] · messages=[text + image_url(data URL)] · 等待模型响应…`, item);
+        } else {
+          const size = req.aspect === "4:5" || req.aspect === "3:4" || req.aspect === "9:16" ? "1024x1536" : req.aspect === "16:9" ? "1536x1024" : "1024x1024";
+          emitLog("info", "request", `Images ${retryNote}请求已发送：POST /v1/images/edits`, `multipart/form-data · model=${settings.model} · size=${size} · image=image/jpeg · 等待模型响应…`, item);
+        }
+      };
+      sendRequestLog(actualProtocol);
+
       if (/fail/i.test(settings.model)) {
         await delay(600);
-        throw "修图请求失败。Images 协议 — 请求被拒绝，可能是模型不支持当前参数或协议（HTTP 400）: model not found";
+        const message = "修图请求失败。Images 协议 — 请求被拒绝，可能是模型不支持当前参数或协议（HTTP 400）: model not found";
+        emitLog("error", "error", `精修失败 · ${item.name}`, message, item);
+        throw message;
       }
+      if (fallbackChat) {
+        emitLog("warn", "fallback", "Images 协议不可用，自动回退到 Chat 兼容 协议", "原因：HTTP 404: endpoint is not supported for this model", item);
+        actualProtocol = "chat";
+        sendRequestLog("chat", "回退重试");
+      }
+
       const duration = 1500 + Math.floor(Math.random() * 700);
       const started = Date.now();
       while (Date.now() - started < duration) {
         await delay(80);
-        if (cancelled) throw CANCEL_MARKER;
+        if (cancelled) {
+          emitLog("warn", "cancel", `已停止 · ${item.name}`, "在途请求已中止，本张照片恢复为待修状态，未生成成片。", item);
+          throw CANCEL_MARKER;
+        }
       }
+      emitLog("success", "response", `${protoLabel(actualProtocol)} 响应成功 · 已获取图片（browser preview mock）`, `HTTP 200 · 耗时 ${duration} ms · protocol=${actualProtocol}`, item);
+      emitLog("info", "result", "模型返回图片已接收，开始整理成片", `实际协议：${protoLabel(actualProtocol)} · 目标画幅 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}`, item);
+
       const dims = outputDims(req.aspect) || { width: 1024, height: 1536 };
-      const preset = PRESETS.find((p) => p.id === req.presetId) || PRESETS[0];
       const stem = item.name.replace(/\.[^.]+$/, "");
-      const modelLower = String(settings.model || "").toLowerCase();
-      const protocol = settings.protocol === "chat" || ((modelLower.includes("gemini") || modelLower.includes("banana")) && settings.protocol === "auto") ? "chat" : "images";
       Object.assign(item, {
         status: "done",
         error: null,
@@ -442,14 +535,15 @@
         customPrompt: req.customPrompt || "",
         aspect: req.aspect || "original",
         cropFocus: req.cropFocus || "center",
-        promptUsed: `[browser preview mock] ${preset.name}`,
+        highpVariant: pv,
+        promptUsed: `[browser preview mock] ${preset.name}${variantNote}`,
         outputPath: `${settings.outputDir}\\${stem}_CosRelight_${preset.slug}_${stamp()}.jpg`,
         outputWidth: dims.width,
         outputHeight: dims.height,
         editedAt: nowText(),
         durationMs: duration,
         modelUsed: settings.model,
-        protocolUsed: protocol,
+        protocolUsed: actualProtocol,
       });
       item.versions = item.versions || [];
       item.versions.push({
@@ -461,9 +555,11 @@
         height: dims.height,
         durationMs: duration,
         model: settings.model,
-        protocol,
+        protocol: actualProtocol,
         prompt: item.promptUsed,
       });
+      emitLog("success", "save", `成片已保存：${item.outputPath.split("\\").pop()}`, `成片 ${dims.width}×${dims.height} · ${String(settings.exportFormat).toUpperCase()} · 已写入成片目录（浏览器演示模式）`, item);
+      emitLog("success", "done", `精修完成 · 总耗时 ${(duration / 1000).toFixed(1)}s`, `方案：${preset.name}${variantNote} · 模型：${settings.model} · 实际协议：${protoLabel(actualProtocol)} · 输出：${dims.width}×${dims.height} · 历史版本：${item.versions.length}`, item);
       return toUi(item, true);
     },
 
@@ -478,12 +574,10 @@
     },
   };
 
-  window.__cosrelightMock = {
-    isMock: true,
-    async invoke(cmd, args = {}) {
-      const handler = handlers[cmd];
-      if (!handler) throw `Mock 未实现命令: ${cmd}`;
-      return handler(args);
-    },
+  api.invoke = async (cmd, args = {}) => {
+    const handler = handlers[cmd];
+    if (!handler) throw `Mock 未实现命令: ${cmd}`;
+    return handler(args);
   };
+  window.__cosrelightMock = api;
 })();

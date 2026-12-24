@@ -21,6 +21,29 @@ pub fn build_client(timeout_secs: u64) -> Result<Client, String> {
         .map_err(|e| format!("初始化网络客户端失败: {e}"))
 }
 
+/// A single interaction step emitted by the protocol layer. The command layer
+/// turns these into persisted, broadcast log entries.
+#[derive(Debug, Clone)]
+pub struct TraceEvent {
+    pub level: &'static str,
+    pub stage: &'static str,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+impl TraceEvent {
+    fn new(level: &'static str, stage: &'static str, message: impl Into<String>, detail: Option<String>) -> Self {
+        Self {
+            level,
+            stage,
+            message: message.into(),
+            detail,
+        }
+    }
+}
+
+pub type TraceFn<'a> = &'a (dyn Fn(TraceEvent) + Send + Sync);
+
 pub struct CallContext<'a> {
     pub root: &'a str,
     pub api_key: &'a str,
@@ -30,6 +53,15 @@ pub struct CallContext<'a> {
     pub size: &'a str,
     pub image_jpeg: &'a [u8],
     pub cancel: &'a AtomicBool,
+    pub trace: TraceFn<'a>,
+}
+
+fn trace(ctx: &CallContext<'_>, event: TraceEvent) {
+    (ctx.trace)(event);
+}
+
+fn kb(bytes: usize) -> String {
+    format!("{:.1} KB", bytes as f64 / 1024.0)
 }
 
 #[derive(Debug, Clone)]
@@ -121,9 +153,11 @@ fn map_reqwest_error(err: reqwest::Error) -> String {
     } else if err.is_connect() {
         "无法连接 New API 服务器，请检查 Base URL、网络或代理设置。".to_string()
     } else if err.is_body() || err.is_decode() {
-        format!("读取 New API 响应失败: {err}")
+        // Do not interpolate the raw reqwest error: its Display includes the
+        // request URL, which may reveal the user's private gateway address.
+        "读取 New API 响应失败，请稍后重试或检查网关设置。".to_string()
     } else {
-        format!("网络请求失败: {err}")
+        "网络请求失败，请检查网络、代理与 New API 设置。".to_string()
     }
 }
 
@@ -461,7 +495,7 @@ async fn materialize_image(
     client: &Client,
     ctx: &CallContext<'_>,
     parsed: ParsedImage,
-) -> Result<Vec<u8>, ApiFailure> {
+) -> Result<(Vec<u8>, &'static str), ApiFailure> {
     match parsed {
         ParsedImage::B64(data) => {
             let bytes = decode_base64_image(&data)
@@ -469,13 +503,13 @@ async fn materialize_image(
             if bytes.is_empty() {
                 return Err(ApiFailure::response(None, "模型返回了空的图片数据", false));
             }
-            Ok(bytes)
+            Ok((bytes, "base64 直出"))
         }
         ParsedImage::Ref(reference) => {
             if reference.starts_with("data:") {
                 let bytes = decode_base64_image(&reference)
                     .map_err(|e| ApiFailure::response(None, format!("模型返回的图片数据无法解码: {e}"), false))?;
-                return Ok(bytes);
+                return Ok((bytes, "data URL 解码"));
             }
             if reference.starts_with("http://") || reference.starts_with("https://") {
                 check_cancel(ctx.cancel).map_err(|_| ApiFailure::cancelled())?;
@@ -487,19 +521,19 @@ async fn materialize_image(
                 if !status.is_success() {
                     return Err(ApiFailure::response(
                         Some(status.as_u16()),
-                        format!("下载模型生成的图片失败: {}", status.canonical_reason().unwrap_or("HTTP error")),
+                        format!("下载模型生成的图片失败（HTTP {}）", status.as_u16()),
                         false,
                     ));
                 }
                 let bytes = response
                     .bytes()
                     .await
-                    .map_err(|e| ApiFailure::transport(format!("下载模型生成的图片失败: {e}")))?
+                    .map_err(|_| ApiFailure::transport("下载模型生成的图片失败，请稍后重试。"))?
                     .to_vec();
                 if bytes.is_empty() {
                     return Err(ApiFailure::response(None, "模型返回的图片下载结果为空", false));
                 }
-                return Ok(bytes);
+                return Ok((bytes, "图片 URL 下载"));
             }
             Err(ApiFailure::response(None, "模型返回了无法识别的图片地址", false))
         }
@@ -525,6 +559,26 @@ async fn images_post(
         .map_err(|e| ApiFailure::transport(format!("构造图片上传数据失败: {e}")))?;
     form = form.part("image", part);
 
+    trace(
+        ctx,
+        TraceEvent::new(
+            "info",
+            "request",
+            if include_size {
+                "Images 请求已发送：POST /v1/images/edits"
+            } else {
+                "Images 重试请求已发送：POST /v1/images/edits（不带 size）"
+            },
+            Some(format!(
+                "multipart/form-data · model={} · size={} · image=image/jpeg（{}） · prompt={} 字符 · 等待模型响应…",
+                ctx.model,
+                if include_size { ctx.size } else { "不发送" },
+                kb(ctx.image_jpeg.len()),
+                ctx.prompt.chars().count()
+            )),
+        ),
+    );
+
     let request = client
         .post(format!("{}/images/edits", ctx.root))
         .bearer_auth(ctx.api_key)
@@ -537,7 +591,7 @@ async fn images_post(
     let body = response
         .text()
         .await
-        .map_err(|e| ApiFailure::transport(format!("读取 New API 响应失败: {e}")))?;
+        .map_err(|_| ApiFailure::transport("读取 New API 响应失败，请稍后重试。"))?;
     if !status.is_success() {
         return Err(failure_from_text(status.as_u16(), &body));
     }
@@ -557,6 +611,7 @@ async fn call_images_api(
     client: &Client,
     ctx: &CallContext<'_>,
 ) -> Result<GeneratedImage, ApiFailure> {
+    let started = Instant::now();
     let mut value = match images_post(client, ctx, true).await {
         Ok(value) => value,
         Err(failure) => {
@@ -571,6 +626,19 @@ async fn call_images_api(
                     .iter()
                     .any(|needle| lower.contains(needle));
             if size_problem {
+                trace(
+                    ctx,
+                    TraceEvent::new(
+                        "warn",
+                        "retry",
+                        "size 参数被网关拒绝，去掉 size 后重试一次",
+                        Some(format!(
+                            "HTTP {} · {}",
+                            failure.status.unwrap_or(0),
+                            failure.describe()
+                        )),
+                    ),
+                );
                 match images_post(client, ctx, false).await {
                     Ok(value) => value,
                     Err(retry_failure) => return Err(retry_failure),
@@ -592,7 +660,20 @@ async fn call_images_api(
             return Err(ApiFailure::response(None, message, looks_like_chat));
         }
     };
-    let bytes = materialize_image(client, ctx, parsed).await?;
+    let (bytes, source) = materialize_image(client, ctx, parsed).await?;
+    trace(
+        ctx,
+        TraceEvent::new(
+            "success",
+            "response",
+            format!("Images 响应成功 · 已获取图片（{source}）"),
+            Some(format!(
+                "HTTP 200 · 图片 {} · 耗时 {} ms · protocol=images",
+                kb(bytes.len()),
+                started.elapsed().as_millis()
+            )),
+        ),
+    );
     Ok(GeneratedImage {
         bytes,
         protocol: "images".to_string(),
@@ -620,6 +701,25 @@ async fn chat_post(
     if include_modalities {
         body["modalities"] = json!(["image", "text"]);
     }
+    trace(
+        ctx,
+        TraceEvent::new(
+            "info",
+            "request",
+            if include_modalities {
+                "Chat 请求已发送：POST /v1/chat/completions"
+            } else {
+                "Chat 重试请求已发送：POST /v1/chat/completions（不带 modalities）"
+            },
+            Some(format!(
+                "application/json · model={} · modalities={} · messages=[text + image_url(data URL · {})] · prompt={} 字符 · 等待模型响应…",
+                ctx.model,
+                if include_modalities { "[\"image\", \"text\"]" } else { "不发送" },
+                kb(ctx.image_jpeg.len()),
+                ctx.prompt.chars().count()
+            )),
+        ),
+    );
     let request = client
         .post(format!("{}/chat/completions", ctx.root))
         .bearer_auth(ctx.api_key)
@@ -632,7 +732,7 @@ async fn chat_post(
     let text = response
         .text()
         .await
-        .map_err(|e| ApiFailure::transport(format!("读取 New API 响应失败: {e}")))?;
+        .map_err(|_| ApiFailure::transport("读取 New API 响应失败，请稍后重试。"))?;
     if !status.is_success() {
         return Err(failure_from_text(status.as_u16(), &text));
     }
@@ -652,6 +752,7 @@ async fn call_chat_api(
     client: &Client,
     ctx: &CallContext<'_>,
 ) -> Result<GeneratedImage, ApiFailure> {
+    let started = Instant::now();
     let mut value = match chat_post(client, ctx, true).await {
         Ok(value) => value,
         Err(failure) => {
@@ -660,6 +761,19 @@ async fn call_chat_api(
             }
             // Some relays reject the `modalities` field; retry once without it.
             if matches!(failure.status, Some(400) | Some(422)) {
+                trace(
+                    ctx,
+                    TraceEvent::new(
+                        "warn",
+                        "retry",
+                        "modalities 字段被网关拒绝，去掉后重试一次",
+                        Some(format!(
+                            "HTTP {} · {}",
+                            failure.status.unwrap_or(0),
+                            failure.describe()
+                        )),
+                    ),
+                );
                 match chat_post(client, ctx, false).await {
                     Ok(value) => value,
                     Err(retry_failure) => return Err(retry_failure),
@@ -681,7 +795,20 @@ async fn call_chat_api(
             return Err(ApiFailure::response(None, message, looks_like_images));
         }
     };
-    let bytes = materialize_image(client, ctx, parsed).await?;
+    let (bytes, source) = materialize_image(client, ctx, parsed).await?;
+    trace(
+        ctx,
+        TraceEvent::new(
+            "success",
+            "response",
+            format!("Chat 响应成功 · 已获取图片（{source}）"),
+            Some(format!(
+                "HTTP 200 · 图片 {} · 耗时 {} ms · protocol=chat",
+                kb(bytes.len()),
+                started.elapsed().as_millis()
+            )),
+        ),
+    );
     Ok(GeneratedImage {
         bytes,
         protocol: "chat".to_string(),
@@ -738,6 +865,20 @@ pub async fn generate_retouch(client: &Client, ctx: CallContext<'_>) -> Result<G
                 if is_last || !failure.fallback {
                     break;
                 }
+                let next_protocol = order[index + 1];
+                trace(
+                    &ctx,
+                    TraceEvent::new(
+                        "warn",
+                        "fallback",
+                        format!(
+                            "{} 协议不可用，自动回退到 {} 协议",
+                            protocol_label(protocol),
+                            protocol_label(next_protocol)
+                        ),
+                        Some(format!("原因：{}", failure.describe())),
+                    ),
+                );
             }
         }
     }
@@ -783,7 +924,7 @@ pub async fn list_models(client: &Client, root: &str, api_key: &str) -> Result<V
     let body = response
         .text()
         .await
-        .map_err(|e| format!("读取模型列表失败: {e}"))?;
+        .map_err(|_| "读取模型列表失败，请稍后重试。".to_string())?;
     if !status.is_success() {
         return Err(format!("拉取模型列表失败 — {}", failure_from_text(status.as_u16(), &body).describe()));
     }

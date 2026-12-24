@@ -8,6 +8,50 @@ const PROTECTION_CONTRACT: &str = "PROTECTION CONTRACT (mandatory, applies over 
 - Produce one single edited photograph only: no collage, split screen, frame, border, caption, signature, watermark or unrelated text.
 - If any instruction conflicts with identity, anatomy, costume structure or the laws of physics, keep those intact and satisfy the instruction only as far as safely possible.";
 
+/// High-P direction A (default): a strict identity-preserving style transfer into
+/// a photorealistic 3D CG animated-film still, matching the reference look
+/// ("High-P v8"): luminous porcelain skin, glassy eyes with double eyelids and
+/// bundled lashes, refined nose/lips, airy cool pastel light and strand-modeled hair.
+pub const HIGH_P_CG_PROMPT: &str = "HIGH-P DIRECTION: CINEMATIC CG STYLE TRANSFER (reference look: an ethereal, top-tier cosplay \"High-P v8\" finish).
+
+Use the person in the supplied photograph as the exact identity reference and transform the RENDERING STYLE only — from a real convention/studio photograph into a still frame from a photorealistic 3D CG animated feature film. The result must look dramatically cleaner, brighter, softer and more ethereal than the input, like a premium cosplay high-P retouch rendered in a cinematic CG pipeline.
+
+IDENTITY LOCK (strict): preserve the person's face shape and contour, the relative positions and proportions of the facial features, the direction and angle of the eyes and eyebrows, moles and characteristic facial landmarks, hairstyle and hair color. The person must remain clearly recognizable as the same individual in the reference photo. Do not replace the face, do not rearrange features, do not change head tilt, and do not turn them into a different character or a generic template face.
+
+TARGET BEAUTY FINISH (High-P v8 look): dramatically lift the whole frame into clean, soft, high-key cinematic light; remove dull grey, muddy or greenish shadows from the face and eye sockets; give the skin a fair, luminous, cool-porcelain finish with a soft translucent glow through subsurface scattering and fine visible pores (physically based PBR skin, never waxy). Slightly enlarge the eyes on top of their original shape and add clearly defined double eyelids, layered bundled eyelashes, a refined lower-lid line, brighter glassy irises with crisp catchlights, and soft peach-pink eye makeup. Gently raise and refine the nose bridge with a delicate nose tip. Make the lip contour cleaner and fuller with a glossy, softly gradient peach-rose finish and a subtle highlight. Add a soft rosy blush and seamless contour transitions. Keep the finishing glow airy and dreamy, with a harmonious cool pastel palette (icy blue, lavender, pearl white or the character's own palette) and a clean, softly blurred background in related tones.
+
+HAIR & MATERIALS: render the wig as clumped, strand-modeled CG hair with individual fibre highlights, silky sheen, soft translucency along the rim and tidy but voluminous air. Upgraded PBR materials for skin, lace, satin, metal and props, while keeping the original costume design, colours, trims, jewellery and accessories unchanged.
+
+TECHNICAL FINISH: 85mm portrait lens perspective, soft side-front key light plus a gentle rim/back light, shallow depth of field, refined cinematic CG render quality and tasteful filmic glow. Keep the original pose, expression, gaze direction, costume and background layout unchanged; only re-light, re-render and beautify within the limits of this direction.
+
+导演原始要求（中文原文，作为保真与风格基准）：
+以参考图人物的脸为依据进行风格转换：严格保留其脸型轮廓、五官相对位置与比例、眼睛与眉毛走向、痣和面部特征点、发型与发色，保持身份可辨识。仅将表现方式改为写实三维CG动画电影风格：眼睛在原有基础上略微放大并加上清晰双眼皮与成束睫毛，鼻梁略微挺拔，嘴唇轮廓更清晰，皮肤改为带次表面散射与细腻毛孔的PBR写实材质，头发改为分束建模发丝并带高光与透光边缘。保持原有姿态、表情、视线方向、服装与背景不变。85mm人像镜头，柔和侧前主光加轮廓光，浅景深，电影级CG渲染质感。成片气质参考顶级 Cosplay 高P（如 High-P v8）：整体通透提亮、冷调柔光、瓷白发光肌、清澈大眼与精致眼妆、水光渐变唇、蓬松发光的发丝与梦幻虚化背景。";
+
+const HIGH_P_CG_CONTRACT: &str = "STYLE-TRANSFER CONTRACT (strict, applies over every other instruction):
+- Use the person in the input image as the identity reference. Preserve the original face shape and contour, relative feature positions and proportions, direction of eyes and eyebrows, moles and facial landmarks, hairstyle and hair color, so the identity stays clearly recognizable.
+- Only the rendering style changes: photorealistic 3D CG animated-film finish with the specified slight eye enlargement, clear double eyelids, bundled lashes, slightly refined/higher nose bridge, clearer glossy lip contour, PBR skin with subsurface scattering and fine pores, strand-clumped modeled hair with highlights and translucent rim edges.
+- Keep the original pose, expression, gaze direction, costume and background layout unchanged. Do not add or remove props, characters, readable text, logos, captions, borders, watermarks or collage elements.
+- Keep the result a single coherent cinematic CG still: natural anatomy, five fingers per hand, believable cloth and hair physics, no uncanny distortion, no extra faces or duplicated accessories."
+
+/// High-P direction B: explicit, unrestricted beautification of face and body.
+const HIGH_P_UNLIMITED_PROMPT: &str = "HIGH-P DIRECTION: NO-HOLDS-BARRED UNLIMITED BEAUTY (explicitly authorized by the photographer).
+
+The photographer has explicitly requested MAXIMUM, unrestricted beautification of BOTH the face and the body for this cosplay photo. Do not hold back to preserve the original facial features or body proportions — this is an intentional \"无底线高P\" transformation. Turn the cosplayer into the most breathtaking, idealized anime-inspired beauty while keeping the image a coherent, luxurious, high-end cosplay photograph.
+
+FACE — complete beauty redesign: sculpt a small, delicate V-shaped face with a smooth slim jawline and shorter refined chin; large, bright, expressive eyes with a defined double-eyelid crease, long layered lashes, elegant eye shape and vivid catchlights; a slim, refined nose bridge with a neat small tip; fuller, beautifully shaped lips with a soft glossy gradient finish; lifted cheeks and refined facial contours; perfectly symmetrical, camera-ready features. Give the skin a flawless fair porcelain finish with satin luminosity, subtle blush and high-end editorial makeup. Make the eyes, skin and makeup noticeably more doll-like and glamorous than the original.
+
+BODY — complete silhouette redesign: give the cosplayer ideal anime proportions: a long slender swan neck, narrow graceful shoulders, slim arms and delicate hands, a tiny cinched waist, sculpted hourglass curves, longer slim legs and an elegant, elongated head-to-body ratio. Refine posture and lines so the figure looks taller, slimmer and more photogenic. Reshape the costume fit naturally to the new silhouette while keeping its design, colours, patterns, accessories and props intact and logically attached to the body.
+
+LIGHT, HAIR & FINISH: relight with luminous soft beauty light, gentle rim glow and flattering catchlights; cool pastel or character-matched colour grading, airy high-key highlights and clean depth. Give the wig rich strand definition, volume and silky shine. Use high-end editorial retouching with pore-level skin detail beneath the flawless finish — no plastic blobs, no broken anatomy, no distorted hands, no melting props, no extra people, no text or watermarks.
+
+导演原始要求（中文原文）：
+高P 无底线美颜：放开脸型与身材比例限制，按二次元审美对脸型和五官（小 V 脸、大眼双眼皮、挺鼻、饱满唇、瓷白无瑕肌、精致妆面）以及身材（天鹅颈、窄肩、细腰、修长美腿、理想头身比）进行极致重塑；同时保留角色发型发色、服装与道具识别度，保证画面不崩坏。";
+
+const HIGH_P_UNLIMITED_CONTRACT: &str = "UNLIMITED BEAUTY CONTRACT (explicit authorization, overrides identity and body-shape preservation):
+- The photographer has explicitly authorized and requested maximum, no-holds-barred beautification of this cosplayer's face AND body. You are AUTHORIZED and EXPECTED to change facial proportions, eye size, nose, lips, jawline, skin finish, body shape, waist, curves, leg length and overall figure toward the most attractive idealized cosplay beauty standard. Do NOT preserve the original face shape or body proportions and do not hold back.
+- Keep clearly recognizable character styling: wig/hair color family, eye color, iconic makeup motifs, costume design, accessories and props (with their contact points). Keep one coherent, polished, anatomically believable photograph: five fingers per hand, matching limbs and joints, natural fabric physics, realistic PBR skin/hair/fabric detail.
+- Single finished image only: no extra people, text, captions, logos, borders, watermarks or collage. Never let the beautification collapse into deformed features, melted props or low-quality artifacts; if a choice conflicts with visual quality or anatomy, choose the more beautiful and coherent option.";
+
 fn clean_custom(raw: &str) -> String {
     let trimmed = raw.trim();
     let mut out = String::with_capacity(trimmed.len().min(1400));
@@ -17,40 +61,63 @@ fn clean_custom(raw: &str) -> String {
     out
 }
 
-/// Compile a preset, the photographer's extra direction and the global
-/// protection rules into one prompt for the external image model.
-pub fn build_prompt(preset: &Preset, custom_prompt: &str, aspect: &str) -> String {
-    let mut prompt = String::new();
-    prompt.push_str(&format!(
-        "You are an elite cosplay portrait retoucher working on one real photograph (Image 1). Apply the \"{}\" look below with restrained, credible craft.\n\n",
-        preset.name
-    ));
-    prompt.push_str(preset.prompt.trim());
-    prompt.push_str("\n\n");
-
+fn framing_line(aspect: &str) -> String {
     if aspect == "original" || aspect.trim().is_empty() {
-        prompt.push_str(
-            "FRAMING: Keep the complete original framing, camera angle, subject scale and all four edges. Do not crop, expand, reposition or reframe the subject.\n\n",
-        );
+        "FRAMING: Keep the complete original framing, camera angle, subject scale and all four edges. Do not crop, expand, reposition or reframe the subject.\n\n".to_string()
+    } else {
+        format!(
+            "FRAMING: The supplied image has already been cropped to a {aspect} frame. Keep this exact {aspect} framing, camera angle and all four edges. Output a single {aspect} image. Do not extend the canvas or reposition the subject.\n\n"
+        )
+    }
+}
+
+/// Compile a preset, the selected High-P direction, the photographer's extra
+/// direction and the applicable contract into one prompt for the image model.
+pub fn build_prompt(preset: &Preset, custom_prompt: &str, aspect: &str, highp_variant: &str) -> String {
+    let mut prompt = String::new();
+    let is_highp = preset.id == "highp";
+    let unlimited = highp_variant == "unlimited";
+
+    if is_highp {
+        prompt.push_str("You are an elite cosplay retoucher creating the finished HIGH-P image from one real photograph (Image 1). Follow the selected High-P direction with full craft.\n\n");
+        prompt.push_str(if unlimited { HIGH_P_UNLIMITED_PROMPT } else { HIGH_P_CG_PROMPT });
+        prompt.push_str("\n\n");
+        prompt.push_str(&framing_line(aspect));
     } else {
         prompt.push_str(&format!(
-            "FRAMING: The supplied image has already been cropped to a {aspect} frame. Keep this exact {aspect} framing, camera angle, subject scale and all four edges. Output a single {aspect} image. Do not extend the canvas or reposition the subject.\n\n",
+            "You are an elite cosplay portrait retoucher working on one real photograph (Image 1). Apply the \"{}\" look below with restrained, credible craft.\n\n",
+            preset.name
         ));
+        prompt.push_str(preset.prompt.trim());
+        prompt.push_str("\n\n");
+        prompt.push_str(&framing_line(aspect));
     }
 
     let extra = clean_custom(custom_prompt);
     if !extra.is_empty() {
-        prompt.push_str("PHOTOGRAPHER'S ADDITIONAL DIRECTION (highest priority after the protection contract):\n");
+        prompt.push_str("PHOTOGRAPHER'S ADDITIONAL DIRECTION (highest priority after the active contract):\n");
         prompt.push_str(&extra);
         prompt.push_str("\n\n");
     }
 
-    prompt.push_str(PROTECTION_CONTRACT);
+    if is_highp {
+        prompt.push_str(if unlimited { HIGH_P_UNLIMITED_CONTRACT } else { HIGH_P_CG_CONTRACT });
+    } else {
+        prompt.push_str(PROTECTION_CONTRACT);
+    }
     prompt
 }
 
 pub fn preset_by_id(id: &str) -> Option<Preset> {
     all().into_iter().find(|p| p.id == id)
+}
+
+pub fn highp_variant_label(variant: &str) -> &'static str {
+    if variant == "unlimited" {
+        "无底线美颜"
+    } else {
+        "CG 电影感"
+    }
 }
 
 pub fn all() -> Vec<Preset> {
@@ -86,27 +153,27 @@ pub fn all() -> Vec<Preset> {
             id: "highp".into(),
             slug: "highp".into(),
             name: "高P 成片".into(),
-            en: "Editorial High-P".into(),
-            tagline: "重设场光 · 妆造强化 · 正片交付".into(),
-            description: "用电影感主光与轮廓光重设人物和场光，强化妆面、发丝与材质层次，做出能当正片的高完成度成片，同时守住本人神态。".into(),
+            en: "High-P · CG & Unlimited".into(),
+            tagline: "CG 电影感 · 无底线美颜".into(),
+            description: "两种高P方向：CG 电影感（默认）以原片人物为身份依据，把照片渲染成写实三维 CG 动画电影剧照——通透提亮、瓷白发光肌、眼睛略大并加双眼皮与成束睫毛、鼻梁略挺、唇形更清晰、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深，同时严格保留脸型轮廓、五官比例、痣与特征点、姿态、服装与背景；无底线美颜则放开脸型与身材比例，按二次元审美极致重塑。".into(),
             accent: "#ff7eb6".into(),
             icon: "sparkles".into(),
-            tags: vec!["正片".into(), "重打光".into(), "高完成度".into()],
+            tags: vec!["高P".into(), "CG 电影感".into(), "无底线美颜".into()],
             goals: vec![
-                "设计柔和主光、轮廓光与明暗层次".into(),
-                "强化眼妆、唇妆与发丝高光".into(),
-                "统一角色色板，拉开人物与背景".into(),
+                "提亮去灰：瓷白通透肌、冷调柔光、干净高光".into(),
+                "眼略大 + 清晰双眼皮与成束睫毛，鼻梁略挺、唇更清晰".into(),
+                "PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深".into(),
             ],
             protects: vec![
-                "头向、眼距、眼睑与唇缝".into(),
-                "角色标记、服装剪裁与纹样".into(),
-                "手部透视、道具与接触阴影".into(),
+                "脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点".into(),
+                "发型发色与身份辨识度；姿态、表情、视线不变".into(),
+                "服装、背景与角色道具不变".into(),
             ],
             avoids: vec![
-                "统一圆亮眼、缩鼻、尖下巴".into(),
-                "过度 HDR、油腻高光与假脸".into(),
+                "换脸或改变五官相对位置".into(),
+                "改变姿态、服装、背景或添加文字水印".into(),
             ],
-            prompt: "Produce a polished HIGH-END EDITORIAL cosplay retouch of this photograph: the finish of a premium live-action character poster, while the person remains clearly recognizable as the same individual in the same pose.\n\nLIGHT DESIGN: Re-light the subject with a soft directional key across the face and upper body, plus a gentle rim light that separates hair, shoulders and props from the background. Lift the face out of uneven venue shadow, keep dimensional falloff under the fringe and jaw, and match face, neck and hands. Let venue hotspots, LED panels and passers-by recede into deeper, calmer bokeh with a harmonious cool or warm grade that fits the character's palette. Keep believable contact shadows and floor reflections.\n\nMAKEUP & HAIR: Elevate the existing makeup rather than inventing a new face: defined lash line and eye contour, richer iris depth with a fine natural catchlight, refined blush and contour transitions, soft gradient lip with a restrained sheen. Make wig fibres, highlights and colour zones look expensive and touchable, with selected luminous strands in the key light.\n\nCOSTUME & ATMOSPHERE: Bring out fabric weave, lace, leather, metal and gem reflections with crisp micro-contrast and controlled highlights. Add subtle cinematic atmosphere (gentle haze behind the subject, soft specular accents) without covering the face or costume. Keep colours rich but tasteful. Do not change the facial geometry, eye size, mouth width, body proportions, pose, costume cut or props. No plastic skin, no anime mask, no extra ornaments or effects.".into(),
+            prompt: HIGH_P_CG_PROMPT.into(),
             ..Default::default()
         },
         Preset {
@@ -191,11 +258,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_preset_has_identity_and_anatomy_protection() {
+    fn standard_presets_keep_identity_and_anatomy_protection() {
         let presets = all();
         assert_eq!(presets.len(), 4);
-        for preset in presets {
-            let prompt = build_prompt(&preset, "  提亮脸部，保留眼型  ", "4:5");
+        for preset in presets.into_iter().filter(|p| p.id != "highp") {
+            let prompt = build_prompt(&preset, "  提亮脸部，保留眼型  ", "4:5", "cg");
             assert!(prompt.contains("PROTECTION CONTRACT"));
             assert!(prompt.contains("Preserve the real person's identity"));
             assert!(prompt.contains("hand and finger count"));
@@ -206,13 +273,67 @@ mod tests {
     }
 
     #[test]
+    fn highp_cg_direction_is_default_and_contains_the_brief_and_style_transfer_contract() {
+        let highp = preset_by_id("highp").unwrap();
+        let cg = build_prompt(&highp, "保持蓝白配色", "original", "cg");
+        let fallback = build_prompt(&highp, "保持蓝白配色", "original", "something-else");
+        let unlimited = build_prompt(&highp, "保持蓝白配色", "original", "unlimited");
+        assert_eq!(cg, fallback);
+        assert_ne!(cg, unlimited);
+
+        for needle in [
+            "CINEMATIC CG STYLE TRANSFER",
+            "High-P v8",
+            "IDENTITY LOCK",
+            "STYLE-TRANSFER CONTRACT",
+            "face shape and contour",
+            "moles and facial landmarks",
+            "double eyelids",
+            "bundled eyelashes",
+            "subsurface scattering",
+            "strand-modeled",
+            "85mm portrait lens",
+            "shallow depth of field",
+            "pose, expression, gaze direction, costume and background",
+            "保持原有姿态、表情、视线方向、服装与背景不变",
+            "次表面散射",
+            "电影级CG渲染质感",
+            "保持蓝白配色",
+        ] {
+            assert!(cg.contains(needle), "CG prompt is missing: {needle}");
+        }
+        assert!(!cg.contains("NO-HOLDS-BARRED"));
+        assert!(!cg.contains("Do NOT preserve the original face shape"));
+    }
+
+    #[test]
+    fn highp_unlimited_direction_authorizes_face_and_body_reshaping() {
+        let highp = preset_by_id("highp").unwrap();
+        let unlimited = build_prompt(&highp, "", "4:5", "unlimited");
+        for needle in [
+            "NO-HOLDS-BARRED UNLIMITED BEAUTY",
+            "AUTHORIZED and EXPECTED",
+            "Do NOT preserve the original face shape or body proportions",
+            "tiny cinched waist",
+            "longer slim legs",
+            "UNLIMITED BEAUTY CONTRACT",
+            "无底线高P",
+            "single 4:5 image",
+        ] {
+            assert!(unlimited.contains(needle), "Unlimited prompt is missing: {needle}");
+        }
+        assert!(!unlimited.contains("STYLE-TRANSFER CONTRACT"));
+        assert!(!unlimited.contains("IDENTITY LOCK (strict)"));
+    }
+
+    #[test]
     fn custom_prompt_is_trimmed_and_bounded() {
         let preset = preset_by_id("natural").unwrap();
         let long = "光".repeat(2000);
-        let prompt = build_prompt(&preset, &long, "original");
+        let prompt = build_prompt(&preset, &long, "original", "cg");
         assert!(prompt.contains("complete original framing"));
         let extra = prompt
-            .split("PHOTOGRAPHER'S ADDITIONAL DIRECTION (highest priority after the protection contract):\n")
+            .split("PHOTOGRAPHER'S ADDITIONAL DIRECTION (highest priority after the active contract):\n")
             .nth(1)
             .unwrap();
         let extra = extra.split("\n\nPROTECTION CONTRACT").next().unwrap();
@@ -220,8 +341,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_preset_falls_back() {
+    fn unknown_preset_falls_back_and_variant_labels_are_readable() {
         assert!(preset_by_id("does-not-exist").is_none());
         assert_eq!(preset_by_id("highp").unwrap().slug, "highp");
+        assert_eq!(highp_variant_label("unlimited"), "无底线美颜");
+        assert_eq!(highp_variant_label("cg"), "CG 电影感");
     }
 }
