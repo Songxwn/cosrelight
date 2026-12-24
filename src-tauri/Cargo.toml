@@ -1,0 +1,38 @@
+[package]
+name = "cosrelight"
+version = "0.1.0"
+description = "CosRelight - automated cosplay and convention photo retouching studio powered by New API image models"
+authors = ["Songxwn"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "cosrelight_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "cosrelight"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "charset", "http2"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rfd = "0.15"
+keyring = { version = "3", features = ["windows-native"] }
+kamadak-exif = "0.6"
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+strip = true
