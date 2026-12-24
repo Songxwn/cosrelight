@@ -100,13 +100,15 @@ pub struct Photo {
     #[serde(default)]
     pub versions: Vec<PhotoVersion>,
 
-    #[serde(skip)]
+    // Preview payloads are sent to the webview (and omitted when absent), but
+    // `library::save_library` strips them before writing `library.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_thumb: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_thumb: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_preview: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_preview: Option<String>,
 }
 

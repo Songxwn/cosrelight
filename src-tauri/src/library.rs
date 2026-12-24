@@ -48,7 +48,20 @@ pub fn load_library(data_dir: &Path) -> Vec<Photo> {
 
 pub fn save_library(data_dir: &Path, photos: &[Photo]) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|e| format!("无法创建数据目录: {e}"))?;
-    let bytes = serde_json::to_vec_pretty(photos).map_err(|e| format!("队列序列化失败: {e}"))?;
+    // Preview data URLs can be several hundred KB each and are rebuilt from the
+    // JPEG preview files on demand, so they must never reach library.json.
+    let persisted: Vec<Photo> = photos
+        .iter()
+        .map(|photo| {
+            let mut copy = photo.clone();
+            copy.before_thumb = None;
+            copy.after_thumb = None;
+            copy.before_preview = None;
+            copy.after_preview = None;
+            copy
+        })
+        .collect();
+    let bytes = serde_json::to_vec_pretty(&persisted).map_err(|e| format!("队列序列化失败: {e}"))?;
     fs::write(library_path(data_dir), bytes).map_err(|e| format!("无法保存队列: {e}"))
 }
 
@@ -107,5 +120,36 @@ pub fn cleanup_working_files(previews_dir: &Path, photo: &Photo) {
         if path.is_file() {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_payloads_reach_the_webview_but_never_library_json() {
+        let dir = std::env::temp_dir().join(format!("cosrelight-lib-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut photo = Photo::new("id-1".into(), "cos.jpg".into(), "src".into(), "stored".into());
+        photo.before_thumb = Some("data:image/jpeg;base64,AAAA".into());
+        photo.before_preview = Some("data:image/jpeg;base64,BBBB".into());
+        photo.after_preview = Some("data:image/jpeg;base64,CCCC".into());
+
+        // Tauri serializes this value straight to the webview.
+        let frontend = serde_json::to_value(&photo).unwrap();
+        assert_eq!(frontend.get("beforeThumb").and_then(|v| v.as_str()), Some("data:image/jpeg;base64,AAAA"));
+        assert_eq!(frontend.get("afterPreview").and_then(|v| v.as_str()), Some("data:image/jpeg;base64,CCCC"));
+
+        save_library(&dir, &[photo.clone()]).unwrap();
+        let raw = fs::read_to_string(dir.join("library.json")).unwrap();
+        assert!(!raw.contains("data:image"));
+        assert!(raw.contains("cos.jpg"));
+
+        let loaded = load_library(&dir);
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].before_thumb.is_none());
+        assert!(loaded[0].after_preview.is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
