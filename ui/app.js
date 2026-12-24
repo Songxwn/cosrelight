@@ -340,13 +340,13 @@
     el.setAttribute("role", type === "error" ? "alert" : "status");
     el.innerHTML = `<span class="toast-icon">${icon(icons[type] || "info")}</span><div class="toast-content"><strong>${esc(title || titles[type] || "提示")}</strong><p>${esc(message)}</p></div>`;
     root.appendChild(el);
-    while (root.children.length > 4) root.removeChild(root.firstElementChild);
+    while (root.children.length > 3) root.removeChild(root.firstElementChild);
     const remove = () => {
       el.classList.add("leaving");
       window.setTimeout(() => el.remove(), 220);
     };
     el.addEventListener("click", remove);
-    window.setTimeout(remove, type === "error" ? 7200 : 4400);
+    window.setTimeout(remove, type === "error" ? 6500 : 3600);
   }
 
   function closeModal() {
