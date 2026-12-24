@@ -362,7 +362,8 @@ fn image_ref_from_text(text: &str) -> Option<ParsedImage> {
 }
 
 fn image_ref_from_content(content: Option<&Value>) -> Option<ParsedImage> {
-    match content? {
+    let content = content?;
+    match content {
         Value::String(s) => image_ref_from_text(s),
         Value::Array(items) => {
             for item in items {
