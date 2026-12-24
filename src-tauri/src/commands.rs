@@ -16,8 +16,8 @@ use crate::image_ops::{
     load_from_bytes, load_normalized, parse_aspect, request_size, resize_long_edge, save_export,
 };
 use crate::library::{
-    attach_all_previews, attach_thumbs, cleanup_working_files, load_library, preview_files,
-    save_library, save_preview_pair,
+    attach_all_previews, attach_thumbs, cleanup_working_files, preview_files, save_library,
+    save_preview_pair,
 };
 use crate::logging;
 use crate::models::{

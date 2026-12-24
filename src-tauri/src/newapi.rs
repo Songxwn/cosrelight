@@ -612,7 +612,7 @@ async fn call_images_api(
     ctx: &CallContext<'_>,
 ) -> Result<GeneratedImage, ApiFailure> {
     let started = Instant::now();
-    let mut value = match images_post(client, ctx, true).await {
+    let value = match images_post(client, ctx, true).await {
         Ok(value) => value,
         Err(failure) => {
             if failure.is_cancelled() {
@@ -753,7 +753,7 @@ async fn call_chat_api(
     ctx: &CallContext<'_>,
 ) -> Result<GeneratedImage, ApiFailure> {
     let started = Instant::now();
-    let mut value = match chat_post(client, ctx, true).await {
+    let value = match chat_post(client, ctx, true).await {
         Ok(value) => value,
         Err(failure) => {
             if failure.is_cancelled() {

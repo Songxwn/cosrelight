@@ -31,7 +31,7 @@ const HIGH_P_CG_CONTRACT: &str = "STYLE-TRANSFER CONTRACT (strict, applies over 
 - Use the person in the input image as the identity reference. Preserve the original face shape and contour, relative feature positions and proportions, direction of eyes and eyebrows, moles and facial landmarks, hairstyle and hair color, so the identity stays clearly recognizable.
 - Only the rendering style changes: photorealistic 3D CG animated-film finish with the specified slight eye enlargement, clear double eyelids, bundled lashes, slightly refined/higher nose bridge, clearer glossy lip contour, PBR skin with subsurface scattering and fine pores, strand-clumped modeled hair with highlights and translucent rim edges.
 - Keep the original pose, expression, gaze direction, costume and background layout unchanged. Do not add or remove props, characters, readable text, logos, captions, borders, watermarks or collage elements.
-- Keep the result a single coherent cinematic CG still: natural anatomy, five fingers per hand, believable cloth and hair physics, no uncanny distortion, no extra faces or duplicated accessories."
+- Keep the result a single coherent cinematic CG still: natural anatomy, five fingers per hand, believable cloth and hair physics, no uncanny distortion, no extra faces or duplicated accessories.";
 
 /// High-P direction B: explicit, unrestricted beautification of face and body.
 const HIGH_P_UNLIMITED_PROMPT: &str = "HIGH-P DIRECTION: NO-HOLDS-BARRED UNLIMITED BEAUTY (explicitly authorized by the photographer).
