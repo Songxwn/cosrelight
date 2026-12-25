@@ -235,6 +235,10 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 ### 验证记录
 
 - **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含高P 双方向提示词与日志脱敏/轮转测试），NSIS / MSI / portable 构建成功。
+- **v0.1.3 设置保存验证**：
+  - 浏览器交互自动化 23 项全部通过：关闭按钮 / `X` / `Esc` / 遮罩自动保存、回车保存、非法输入阻止关闭并保留草稿、放弃更改、Key 未保存 / 已保存 / 将保存 / 将替换 / 将清除状态、单独清除 Key、清除并替换新 Key、重开弹窗字段回显与 Key 留空说明。
+  - 真实 WebView2 构建产物 24 项全部通过（本地 mock 网关记录实际 `Authorization` 头）：首次填写后点「关闭」即写入 `config.json` 与 Windows 凭据管理器，且 `config.json` 不含明文 Key；重开弹窗 Base URL / 模型回显、Key 显示「已保存」且输入框留空；测试连接实际发送 `Bearer sk-first-key-111`；空 Base URL 关闭被阻止且可「放弃更改」；模型输入框回车保存；清除旧 Key + 输入新 Key 后实际发送 `Bearer sk-replacement-222`（修复前会被忽略）；单独清除 Key 后凭据被移除、顶部变为「未配置」；重新输入 Key 后回车保存并实际发送 `Bearer sk-final-key-333`；`Esc` 自动保存超时设置。
+  - **真实进程重启验证 5 项全部通过**：关闭并重新启动 exe 后，顶部仍显示「New API 已配置」且不显示地址，设置弹窗中 Base URL / 模型 / 超时 420 秒均保留，Key 状态为「已保存」，测试连接从 Windows 凭据管理器取回 Key 并实际发送 `Bearer sk-final-key-333`。
 - **v0.1.2 主屏 HUD 验证**（真实 WebView2 构建产物 + 浏览器交互自动化）：
   - 开始精修后主屏立即出现 `.processing-hud`，日志无需打开抽屉即可在画面内滚动；侧边日志抽屉保持关闭；
   - 四阶段轨道按 `开始/提示词 → 请求 → 响应/整理 → 保存/完成` 实时点亮，计时、照片/高P 方向/`SEQ 01 / 04` 批次徽标、阶段说明与行数同步更新；
