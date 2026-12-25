@@ -27,7 +27,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **模型交互日志**：实时展示提示词摘要、请求端点路径、模型、协议、重试、自动回退、响应耗时与保存结果；支持按当前照片筛选、复制、清空与本机历史恢复。
 - **隐私优先**：主界面只显示「New API 已配置 / 未配置」，不展示 API 地址；日志与错误信息自动隐藏 URL 与 `sk-` 密钥；API Key 存入 Windows 凭据管理器。
 - **双协议 New API**：同时支持 `/v1/images/edits` 与 `/v1/chat/completions` 两条图像链路，按模型自动选择，端点不匹配时自动回退。
-- **尽量用 Rust**：桌面端、New API 协议、日志、EXIF 方向、裁切缩放、预览、导出、配置与状态全部由 Rust 后端完成；前端为无构建步骤的原生 HTML/CSS/JS，安装包小、启动快。
+- **尽量用 Rust**：桌面端、相机 RAW 显影、New API 协议、日志、EXIF 方向、裁切缩放、预览、导出、配置与状态全部由 Rust 后端完成；前端为无构建步骤的原生 HTML/CSS/JS，安装包小、启动快。
 
 ## 界面预览
 
@@ -55,8 +55,8 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 修图工作台
 
-- **导入**：多选文件对话框、整窗拖放；支持 JPG / JPEG / PNG / WebP / BMP / TIFF / GIF。
-- **原片安全**：自动按 EXIF 方向摆正，复制工作副本到应用数据目录；**原片永不被改写**，成片始终另存。
+- **导入**：多选文件对话框、整窗拖放；支持 JPG / JPEG / PNG / WebP / BMP / TIFF / GIF，以及 29 种相机 RAW 扩展名（CR2 / CR3 / CRW / NEF / NRW / ARW / RAF / ORF / RW2 / PEF / DNG / SRW / 3FR / IIQ / X3F 等）。
+- **原片安全**：普通图片按 EXIF、相机 RAW 按 RAW 方向元数据自动摆正；原始文件原样复制为工作副本，**原片永不被改写**，成片始终另存。RAW 在本地由 Rust 显影为 8-bit sRGB 用于预览、送修与成片。
 - **四套内置方案（高P 含两种方向）**：
   | 方案 | 适合场景 | 核心动作 |
   | --- | --- | --- |
@@ -71,6 +71,19 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **对照视图**：原图 / 对比 / 成片三态；可拖动中线、双击复位；失败时在画面底部显示可读原因并支持单张重试。
 - **队列与批量**：逐张执行、实时进度与计时、停止批量（会中止正在进行的 HTTP 请求）、失败项定位、从队列移除（不删除成片与原始文件）。
 - **自动保存与版本记录**：成片按 `{原名}_CosRelight_{方案}_{时间戳}.{jpg|png}` 保存到成片目录，同名自动追加序号；每次精修都会追加到该照片的版本记录。
+
+### 相机 RAW 输入（v0.2.0）
+
+![相机 RAW 批量精修](docs/screenshots/raw.png)
+
+> 上图为真实 WebView2 构建产物的验证截图：5 张相机 RAW（CR2 / NEF / ARW / ORF / DNG）经本地 mock 网关批量完成，NEF 单独设为 4:5。成片画面由 mock 网关返回示例图，仅用于验证 RAW 导入、显影、裁切、上传、导出与界面链路。
+
+- **支持格式（29 种扩展名，大小写不敏感）**：`3FR` `ARI` `ARW` `CR2` `CR3` `CRM` `CRW` `DCR` `DCS` `DNG` `ERF` `FFF` `IIQ` `KDC` `MEF` `MOS` `MRW` `NEF` `NRW` `ORF` `ORI` `PEF` `QTK` `RAF` `RAW` `RW2` `RWL` `SRW` `X3F`。文件选择对话框、整窗拖放与后端导入校验共用同一份扩展名列表。
+- **本地显影**：使用纯 Rust 库 `rawler 0.8` 完成传感器数据解码、白平衡、去马赛克、有效区域裁切、色彩校准与 sRGB 伽马转换，再按 RAW 方向元数据旋转，输出 8-bit sRGB。不需要安装相机厂商软件、LibRaw 或 dcraw，也不会把 RAW 文件原样传给模型。
+- **与普通图片一致的流水线**：RAW 原文件被原样复制到应用数据目录作为工作副本（SHA-256 与源文件一致）；导入即生成 1600 px 对比图与 480 px 缩略图；队列、画幅选项、历史版本与重启恢复完全一致。点「开始精修」时才从 RAW 工作副本重新显影、按所选画幅裁切并压缩为上传用高质量 JPEG；预览被删除后也会从 RAW 工作副本重新生成。
+- **错误隔离**：损坏文件、改名的非 RAW 文件或暂不受支持的相机型号会逐张返回中文错误，不影响同批其他照片导入。RAW 解码边界用 `catch_unwind` 包裹（release 配置保留 `panic = "unwind"`），解码器异常不会导致应用退出。
+- **性能参考**：本机用 5 张真实相机 RAW（Canon 350D CR2、Nikon D50 NEF、Sony A100 ARW、Olympus E-1 ORF、Panasonic LX1 DNG，合计约 43 MB、约 3700 万像素）测试：全部导入（含 5 次完整显影与预览生成）约 2.4 秒；批量显影、裁切、上传并生成 5 张成片约 6.4 秒（含本地 mock 网关每张 0.25 秒模拟延迟，取决于 CPU 与 RAW 像素）。
+- **边界**：显影采用 `rawler` 的通用色彩与去马赛克管线，不做逐相机风格匹配、镜头校正、HDR 合并，也不提取 RAW 内嵌预览图；极新机型或特殊压缩可能不受支持。正式返图前建议先用 1–2 张确认色彩、方向与构图，必要时先用相机厂商软件转成 DNG / TIFF。
 
 ### 高P 的两种方向
 
@@ -125,7 +138,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - 成片格式：JPG（质量 80–100 可调）或 PNG。
 - 成片尺寸：模型原尺寸（推荐）、匹配原图像素、2K 长边（2048）、3K 长边（3072）。
-- 上传前长边：1024 / 1536（默认）/ 2048，原片会先按 EXIF 摆正、按画幅裁切，再等比压缩为高质量 JPG 上传。
+- 上传前长边：1024 / 1536（默认）/ 2048，原片（普通图片按 EXIF、相机 RAW 按 RAW 方向元数据）会先摆正、按画幅裁切，再等比压缩为高质量 JPG 上传。
 - 本地默认目录：
   - 成片：`%USERPROFILE%\Pictures\CosRelight`
   - 应用数据：Tauri 应用数据目录（通常为 `%APPDATA%\com.songxwn.cosrelight`），包含 `config.json`、`library.json`、`interaction.log.jsonl`、`originals/`、`previews/`。
@@ -186,9 +199,9 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 从 [Releases](https://github.com/Songxwn/cosrelight/releases/latest) 下载任一 Windows x64 产物：
 
-- `CosRelight_0.1.3_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
-- `CosRelight_0.1.3_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.1.3_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.2.0_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
+- `CosRelight_0.2.0_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.2.0_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务。安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源并选择「仍要运行」。
 
@@ -220,11 +233,11 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - **触发**：
   - push 到 `main`：运行单元测试 → 构建 NSIS + MSI + 便携版 → 上传为工作流产物 `CosRelight-windows-x64`；
-  - push `v*` 标签（如 `v0.1.3`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
+  - push `v*` 标签（如 `v0.2.0`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
 - **运行环境**：`windows-latest`，Rust stable + `x86_64-pc-windows-msvc`，Tauri CLI 2（仅作为打包 CLI，通过 npm 全局安装）。
 - **流程**：
-  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（三套保真契约、高P CG 身份保真契约、高P 无底线授权契约、日志脱敏与轮转、Base URL 规范化、New API 响应解析、画幅裁切、缩放、Base64、预览序列化等）。
+  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（三套保真契约、高P CG 身份保真契约、高P 无底线授权契约、日志脱敏与轮转、Base URL 规范化、New API 响应解析、画幅裁切、缩放、Base64、预览序列化、相机 RAW 扩展名识别与损坏文件错误隔离等）。
   2. `tauri build --target x86_64-pc-windows-msvc`：编译 Rust release 二进制，并用 Tauri Bundler 生成 NSIS 与 MSI 安装包。
   3. 收集 `*-setup.exe`、`*.msi`，并把 `cosrelight.exe` 复制为 `CosRelight_<版本>_x64_portable.exe`。
   4. 上传工作流 artifact；版本标签时通过 `softprops/action-gh-release` 发布 Release。
@@ -234,7 +247,16 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 验证记录
 
-- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含高P 双方向提示词与日志脱敏/轮转测试），NSIS / MSI / portable 构建成功。
+- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含高P 双方向提示词与日志脱敏/轮转测试，以及 RAW 扩展名识别、选择器列表去重与损坏 RAW 文件错误隔离测试），NSIS / MSI / portable 构建成功。
+- **v0.2.0 相机 RAW 输入验证**（真实构建产物 + 本地 mock 网关，不调用任何真实计费渠道；测试用 RAW 来自 raw.pixls.us 的公开 CC0 样张，不随仓库分发）：
+  - **浏览器交互检查 9 项全部通过**：版本 `v0.2.0`、空队列工具栏 / 拖放遮罩 / 使用指南的 RAW 文案、设置中「RAW 显影结果」上传说明、设置关闭自动保存回归、浏览器模拟导入回归，且无运行时报错。
+  - **真实 WebView2 构建产物 37 项全部通过**：全新测试配置下依次导入 `IMG_1707.CR2`（Canon 350D，3456×2304）、`DSC_5155.NEF`（Nikon D50，3008×2000）、`_DSC0258.ARW`（Sony A100，3880×2600）、`E_1__C106743_gredos.ORF`（Olympus E-1，2560×1920）与 `P1080763.dng`（Panasonic LX1，3840×2160），5 次完整显影 + 预览生成合计 **2.39 秒**，全部成功；原样工作副本与源 RAW 的 SHA-256 完全一致。
+  - 损坏的 `broken.CR2`、改名为 `.ARW` 的 WebP 与 `notes.txt` 三项均被逐张拒绝并返回可读中文错误，应用保持运行；五张 RAW 的 1600 px 对比图与 480 px 缩略图均为有效 JPEG、长边精确符合预览档位、非黑图且比例与解码尺寸一致。
+  - 重新加载 WebView 后 5 张 RAW 从队列恢复，首张 `IMG_1707.CR2` 自动选中并显示解码像素尺寸；关闭「同步全部」后把 `DSC_5155.NEF` 设为 **4:5**，批量精修 5 张全部完成（约 **6.42 秒**，本地 mock 每张 0.25 秒延迟），主屏 HUD 正常出现并收起。
+  - mock 网关逐张核对真实请求：5 次 `POST /v1/images/edits` 均携带保存的测试 Key、`model=gpt-image-1` 与完整提示词；`size` 依次为 `1536x1024`、`1024x1536`（NEF 4:5）、`1536x1024`、`1536x1024`、`1536x1024`；上传 JPEG 解码尺寸依次为 `1536×1024`、`1229×1536`（NEF 4:5 裁切）、`1536×1029`、`1536×1152`、`1536×864`，均为非空 RGB JPEG。
+  - 5 张成片全部写入测试成片目录：`1536×1024`、NEF `819×1024`、ORF `1365×1024`、DNG `1536×864` 等，与同裁剪逻辑一致；after 预览尺寸对应正确；逐个点击队列中的 5 张 RAW 都能加载原图 / 成片预览；交互日志记录每张 RAW 的解码像素尺寸，且全程不含 API 地址、`127.0.0.1` 或测试 Key。
+  - **真实进程重启验证 15 项全部通过**：关闭并重新启动便携版 exe 后，5 张 RAW 均为已完成状态、4:5 选项与成片尺寸保留；启动前删除 ARW 的两份 before 预览，重启后点选 ARW 即从应用数据目录中的 RAW 工作副本重新显影，恢复 `1600×1072` 对比图与 `480×322` 缩略图并正常显示；NEF 切到「成片」视图正常；设置窗口 Base URL / 模型 / 成片目录保留、API Key 显示「已保存」且输入框留空，测试连接成功从 Windows 凭据管理器取回 Key。
+  - **RAW 方向元数据验证通过**：把测试 DNG 的 IFD0 `Orientation` 从 1 改为 6 后导入，识别尺寸由 3840×2160 正确旋转为 **2160×3840**，预览为 `900×1600` 竖幅并人工确认画面方向正确。
 - **v0.1.3 设置保存验证**：
   - 浏览器交互自动化 23 项全部通过：关闭按钮 / `X` / `Esc` / 遮罩自动保存、回车保存、非法输入阻止关闭并保留草稿、放弃更改、Key 未保存 / 已保存 / 将保存 / 将替换 / 将清除状态、单独清除 Key、清除并替换新 Key、重开弹窗字段回显与 Key 留空说明。
   - 真实 WebView2 构建产物 24 项全部通过（本地 mock 网关记录实际 `Authorization` 头）：首次填写后点「关闭」即写入 `config.json` 与 Windows 凭据管理器，且 `config.json` 不含明文 Key；重开弹窗 Base URL / 模型回显、Key 显示「已保存」且输入框留空；测试连接实际发送 `Bearer sk-first-key-111`；空 Base URL 关闭被阻止且可「放弃更改」；模型输入框回车保存；清除旧 Key + 输入新 Key 后实际发送 `Bearer sk-replacement-222`（修复前会被忽略）；单独清除 Key 后凭据被移除、顶部变为「未配置」；重新输入 Key 后回车保存并实际发送 `Bearer sk-final-key-333`；`Esc` 自动保存超时设置。
@@ -295,6 +317,7 @@ cosrelight/
 │     ├─ presets.rs                      # 四套方案、高P 双方向提示词与保护/风格契约
 │     ├─ logging.rs                      # 交互日志脱敏、持久化、轮转与 Tauri 事件推送
 │     ├─ image_ops.rs                    # EXIF 方向、裁切、缩放、编码、预览、Base64
+│     ├─ raw_ops.rs                      # 相机 RAW 扩展名、rawler 显影、统一导入解码
 │     ├─ config.rs                       # 配置、默认值、Base URL 规范化、凭据库
 │     ├─ library.rs                      # 队列持久化、预览文件管理
 │     └─ models.rs                       # DTO 与数据结构（含 LogEntry）
@@ -308,7 +331,7 @@ cosrelight/
 
 - **Rust 后端命令**：`get_bootstrap`、`save_settings`、`test_connection`、`list_models`、`pick_images`、`pick_output_dir`、`import_images`、`update_photo_options`、`remove_photo`、`clear_library`、`get_photo_preview`、`begin_batch`、`cancel_batch`、`retouch_photo`、`open_output_dir`、`open_file_location`、`clear_logs`。
 - **精修流水线**（`commands::run_retouch`）：
-  1. 读取工作副本并按 EXIF 方向摆正；
+  1. 读取工作副本（普通图片解码 / 相机 RAW 显影）并按方向元数据摆正；
   2. 按所选画幅先裁切（非原幅）得到同裁剪基准；
   3. 压缩上传副本为高质量 JPEG；
   4. 编译提示词：自然/净场/氛围使用「方案 + 保护契约」；高P 按 `highpVariant` 选择「CG 电影感 + 风格转换契约」或「无底线美颜 + 开放授权契约」，再附加画幅与补充要求；
@@ -317,6 +340,7 @@ cosrelight/
   7. 将结果回裁到目标比例，按导出尺寸设置缩放；
   8. 另存成片到成片目录，并记录保存/完成日志；
   9. 刷新「同裁剪原图 / 成片」预览并更新队列历史。
+- **RAW 输入**：`raw_ops.rs` 提供 `RAW_EXTENSIONS`、`is_raw_image`、`picker_extensions` 与 `decode_raw_to_image`；`import_one`、`ensure_before_preview`、`run_retouch` 统一通过 `load_input_normalized` 取图，普通图片走 `image` + EXIF，相机 RAW 走 `rawler`（白平衡、去马赛克、色彩校准、sRGB、方向元数据）。`pick_images` 的文件对话框过滤器与导入校验共用同一扩展名列表。
 - **日志事件**：`cosrelight-log` 由 Tauri `Emitter` 广播；前端 `window.__TAURI__.event.listen` 接收并实时插入抽屉；浏览器预览模式由 `ui/mock.js` 的 `onLog` 回调模拟同一结构。
 - **隐私脱敏**：`logging::sanitize_log_text` 在写入/广播前把 URL 与 `sk-` 令牌替换为占位符；前端 `redactLogText` 再次处理历史日志与复制文本；`reqwest` 原始错误不再拼入用户可见消息。
 - **取消**：前端「停止」调用 `cancel_batch` 设置原子标记；Rust 侧在发送请求时使用 `tokio::select!` 轮询标记（约 120ms），命中后立即丢弃在途请求并返回取消标记；当前照片恢复为待修，批量循环停止。
@@ -345,4 +369,4 @@ cosrelight/
 
 ## License
 
-[MIT](LICENSE) © 2026 Songxwn
+本项目代码以 [MIT](LICENSE) 许可发布 © 2026 Songxwn。第三方依赖保留各自许可；相机 RAW 显影使用 [rawler](https://crates.io/crates/rawler)（LGPL-2.1），其版权与许可归原作者所有。
