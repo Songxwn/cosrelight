@@ -242,7 +242,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.1.3",
+    version: "0.2.0",
     settings: null,
     presets: [],
     photos: [],
@@ -463,7 +463,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.1.3"}`;
+    if (version) version.textContent = `v${state.version || "0.2.0"}`;
     updateNavBadges();
     updateLogButton();
   }
@@ -703,7 +703,7 @@
 
     const meta = p
       ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
-      : `<span>支持 JPG / PNG / WebP / TIFF · 可多选、可直接拖入窗口</span>`;
+      : `<span>支持 JPG / PNG / WebP / TIFF 与相机 RAW（CR2 / CR3 / NEF / ARW / RAF / DNG 等） · 可多选或直接拖入</span>`;
 
     toolbar.innerHTML = `
       <div class="stage-title">
@@ -2050,7 +2050,7 @@
                     ${edgeOptions.map((v) => `<option value="${v}" ${Number(s.inputEdge) === v ? "selected" : ""}>${v === 1024 ? "1024 px · 更快更省" : v === 1536 ? "1536 px · 推荐" : v === 2048 ? "2048 px · 更精细" : `${v} px`}</option>`).join("")}
                   </select>
                 </div>
-                <p class="field-hint">原片会先处理方向并按此长边等比压缩后上传。</p>
+                <p class="field-hint">原片（含 RAW 显影结果）会先处理方向并按此长边等比压缩后上传。</p>
               </div>
             </div>
           </section>
@@ -2562,7 +2562,7 @@
         <div>
           <span class="eyebrow">FIELD GUIDE · 使用指南</span>
           <h1>像修图师一样审片，<br /><em>像流水线一样交付。</em></h1>
-          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责原片方向、裁切、上传、导出与历史记录。</p>
+          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责相机 RAW 显影、原片方向、裁切、上传、导出与历史记录。</p>
         </div>
         <div class="guide-stats">
           <div class="guide-stat"><strong>4</strong><span>套精修方案</span></div>
@@ -2572,7 +2572,7 @@
       </section>
 
       <section class="guide-steps">
-        <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入原片，自动处理 EXIF 方向、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
+        <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入 JPG / PNG / WebP / TIFF 或相机 RAW（CR2 / CR3 / NEF / ARW / RAF / ORF / RW2 / DNG 等）。RAW 会先在本地显影为 sRGB 预览，再统一按方向摆正、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
         <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定边界</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。「同步全部」可把同一套方案铺到整条队列。</p></div>
         <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 调用外部图像模型，Images 与 Chat 双协议自动回退。右上角「日志」实时显示提示词、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
         <div class="guide-step"><span class="n">STEP 04</span><h3>对照与交付</h3><p>拖动中线对比同裁剪的原图与成片，重点看眼型、嘴角、手指与道具连接；成片自动写入目录，保留版本记录。</p></div>
@@ -2768,7 +2768,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.1.3";
+      state.version = (data && data.version) || "0.2.0";
       state.settings = (data && data.settings) || null;
       state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
       state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({

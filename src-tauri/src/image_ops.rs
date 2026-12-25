@@ -14,7 +14,7 @@ pub const THUMB_EDGE: u32 = 480;
 pub const PREVIEW_QUALITY: u8 = 86;
 pub const THUMB_QUALITY: u8 = 82;
 
-const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff",
 ];
 

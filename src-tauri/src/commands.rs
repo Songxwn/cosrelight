@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::config::{self, Config};
 use crate::image_ops::{
-    crop_to_aspect, crop_to_ratio, data_url_jpeg, encode_jpeg, fit_within, is_supported_image,
-    load_from_bytes, load_normalized, parse_aspect, request_size, resize_long_edge, save_export,
+    crop_to_aspect, crop_to_ratio, data_url_jpeg, encode_jpeg, fit_within, load_from_bytes,
+    load_normalized, parse_aspect, request_size, resize_long_edge, save_export,
 };
 use crate::library::{
     attach_all_previews, attach_thumbs, cleanup_working_files, preview_files, save_library,
@@ -26,6 +26,7 @@ use crate::models::{
 };
 use crate::newapi::{self, CallContext, TraceEvent, CANCELLED_MARKER};
 use crate::presets;
+use crate::raw_ops::{is_supported_input, load_input_normalized, picker_extensions};
 use crate::AppState;
 
 const MAX_CUSTOM_PROMPT_CHARS: usize = 1000;
@@ -272,9 +273,10 @@ pub async fn list_models(
 
 #[tauri::command]
 pub fn pick_images() -> Vec<String> {
+    let extensions = picker_extensions();
     rfd::FileDialog::new()
-        .set_title("选择漫展原片（可多选）")
-        .add_filter("图片文件", &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif"])
+        .set_title("选择漫展原片（支持 JPG / PNG / WebP / TIFF 与相机 RAW，可多选）")
+        .add_filter("图片与相机 RAW", &extensions)
         .pick_files()
         .map(|paths| {
             paths
@@ -297,14 +299,19 @@ fn import_one(state: &AppState, path: &Path) -> Result<Photo, String> {
     if !path.is_file() {
         return Err("文件不存在或已被移动".to_string());
     }
-    if !is_supported_image(path) {
-        return Err("不支持的格式，请使用 JPG / PNG / WebP / BMP / TIFF / GIF".to_string());
+    if !is_supported_input(path) {
+        return Err(
+            "不支持的格式，请使用 JPG / PNG / WebP / BMP / TIFF / GIF，或相机 RAW（CR2 / CR3 / NEF / ARW / RAF / ORF / RW2 / DNG 等）"
+                .to_string(),
+        );
     }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "photo".to_string());
-    let img = load_normalized(path)?;
+    // Regular images are decoded with the `image` crate; camera RAW files are
+    // developed with `rawler` (demosaic, white balance, colour matrix, sRGB).
+    let img = load_input_normalized(path)?;
     let (width, height) = (img.width(), img.height());
     if width < 64 || height < 64 {
         return Err("图片尺寸过小（至少需要 64×64 像素）".to_string());
@@ -467,7 +474,8 @@ fn ensure_before_preview(state: &AppState, photo: &Photo) -> Result<(), String> 
     if files.before_full.is_file() && files.before_thumb.is_file() {
         return Ok(());
     }
-    let img = load_normalized(Path::new(&photo.stored_path))?;
+    // stored_path may be a regular image or the untouched RAW working copy.
+    let img = load_input_normalized(Path::new(&photo.stored_path))?;
     save_preview_pair(&state.previews_dir, &photo.id, "before", &img)
 }
 
@@ -556,9 +564,10 @@ async fn run_retouch(
         aspect.to_string()
     };
 
-    // 1. Decode the working copy, apply EXIF orientation and pre-crop to the
-    //    chosen aspect so before/after share one frame (same-crop comparison).
-    let source = load_normalized(Path::new(&photo.stored_path))?;
+    // 1. Decode the working copy (RAW files are developed here), apply
+    //    orientation and pre-crop to the chosen aspect so before/after share one
+    //    frame (same-crop comparison).
+    let source = load_input_normalized(Path::new(&photo.stored_path))?;
     let (src_w, src_h) = (source.width(), source.height());
     let (framed, _) = crop_to_aspect(source, aspect, focus);
     let (target_w, target_h) = (framed.width(), framed.height());

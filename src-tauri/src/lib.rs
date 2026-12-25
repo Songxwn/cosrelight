@@ -6,6 +6,7 @@ mod logging;
 mod models;
 mod newapi;
 mod presets;
+mod raw_ops;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
