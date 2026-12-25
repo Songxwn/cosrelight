@@ -31,17 +31,21 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ## 界面预览
 
-| 修图台 · 高P 双方向（主界面不显示 API 地址） | 实时模型交互日志 · 自动隐藏地址与密钥 |
+| 修图台 · 高P 双方向（主界面不显示 API 地址） | 精修进行中 · 主屏 HUD 实时日志 |
 | --- | --- |
-| ![修图台](docs/screenshots/studio.png) | ![模型交互日志](docs/screenshots/logs.png) |
+| ![修图台](docs/screenshots/studio.png) | ![精修 HUD](docs/screenshots/hud.png) |
 
-| 高P 方案卡（CG 电影感 / 无底线美颜） | 作品库 · 悬停看原图 |
+| 完整模型交互日志抽屉 · 自动隐藏地址与密钥 | 高P 方案卡（CG 电影感 / 无底线美颜） |
 | --- | --- |
-| ![修前方案卡](docs/screenshots/plan.png) | ![作品库](docs/screenshots/gallery.png) |
+| ![模型交互日志](docs/screenshots/logs.png) | ![修前方案卡](docs/screenshots/plan.png) |
 
-| New API 与导出设置 | 使用指南 |
+| 作品库 · 悬停看原图 | 使用指南 · 高P 双方向 |
 | --- | --- |
-| ![设置](docs/screenshots/settings.png) | ![使用指南](docs/screenshots/guide-details.png) |
+| ![作品库](docs/screenshots/gallery.png) | ![使用指南](docs/screenshots/guide-details.png) |
+
+| New API 连接设置（仅设置弹窗显示地址） | 导出与高级设置 |
+| --- | --- |
+| ![设置](docs/screenshots/settings.png) | ![导出设置](docs/screenshots/settings-export.png) |
 
 > 截图使用浏览器预览模式（`ui/mock.js`）生成，示例照片来自参考项目的公开演示素材，详见 [docs/demo/README.md](docs/demo/README.md)。
 
@@ -85,9 +89,20 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **放开重塑**：不再保留原始脸型与身材比例，按二次元审美极致重塑小 V 脸、大眼双眼皮、挺鼻、饱满水光唇、瓷白无瑕肌、天鹅颈、窄肩、细腰、修长美腿与理想头身比。
 - **仍然守住**：角色识别（发色色系、瞳色、妆容母题、服装轮廓与道具、握持关系）、五指与关节等基本解剖结构、单张成片完整性；拒绝文字水印、拼贴、多指、道具融化等崩坏。
 
+### 主屏精修 HUD（v0.1.2）
+
+- 开始精修后，主画面立即切换为充满科技感的「AI 精修 HUD」，**无需手动打开日志抽屉**：
+  - 旋转能量核心与渐变标题「AI 精修进行中」、当前照片 / 高P 方向 / 批次序号 `SEQ 01 / 04`、实时计时 `T+`；
+  - 四阶段轨道：`PROMPT 提示词编译` → `REQUEST 模型请求` → `RENDER 整理成片` → `DELIVER 保存完成`，随日志实时点亮为进行中 / 已完成；
+  - 霓虹四角、呼吸网格、扫描光束与横向激光扫描线、上升粒子、电流波纹、渐变光晕；
+  - `LIVE MODEL TRACE` 实时日志控制台：每条日志带时间、阶段徽标、主消息与详情，最新行高亮、自动滚动、最多保留 9 行；底部有阶段说明、流动进度条、闪烁光标与实时行数。
+- 精修过程中，日志直接在主屏滚动显示；点击控制台「展开日志」可同时在右侧打开完整日志抽屉；点击「停止」会立即中止请求。
+- 精修完成 / 失败 / 停止后 HUD 自动收起，回到成片对比或错误提示；完整日志仍保留在日志抽屉与 `interaction.log.jsonl`。
+- 直接开始精修时，已打开的侧边日志抽屉会自动收起，避免遮挡主屏 HUD 与操作区。
+
 ### 模型交互日志
 
-- 右上角「日志」打开实时抽屉（快捷键 `Ctrl + L`）；精修进行中，画面底部的「日志」按钮也能直接打开。
+- 精修时主屏默认显示 HUD 实时日志；右上角「日志」按钮（快捷键 `Ctrl + L`）随时打开完整日志抽屉，用于按当前照片筛选、回看历史、复制与清空。
 - 记录内容：
   - `开始`：方案、高P 方向、原片/送修/上传尺寸、导出设置、模型、协议；
   - `提示词`：编译后字符数、采用的契约类型、补充要求字符数与提示词前 320 字摘要；
@@ -159,9 +174,9 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 从 [Releases](https://github.com/Songxwn/cosrelight/releases/latest) 下载任一 Windows x64 产物：
 
-- `CosRelight_0.1.1_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
-- `CosRelight_0.1.1_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.1.1_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.1.2_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
+- `CosRelight_0.1.2_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.1.2_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务。安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源并选择「仍要运行」。
 
@@ -179,7 +194,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 1. 在修图台点击「选择原片」，或把多张图片直接拖入窗口。
 2. 在右侧选择方案，按需填写「补充要求」。选择「高P 成片」时，在方案卡顶部选择「CG 电影感」（默认）或「无底线美颜」。需要整场统一风格时保持「同步全部」开启；要逐张定制时关闭它。
 3. 选择画幅（非原幅时可选裁切重心），点击「批量精修全部」或「仅修当前照片」。
-4. 精修过程中可点画面底部的「日志」或右上角「日志」，实时查看提示词、请求、重试、回退、响应耗时与保存过程；日志不会显示你的 API 地址或密钥。
+4. 点击精修后主画面会直接进入「AI 精修 HUD」：实时显示提示词、请求、重试、回退、响应耗时与保存过程，四阶段轨道与计时同步推进；也可点 HUD 的「展开日志」或右上角「日志」查看完整日志。日志不会显示你的 API 地址或密钥。
 5. 精修完成后拖动画面中线对比原图与成片，重点检查：**眼型与眼神、嘴角与笑容、手指数量与握点、发饰/武器/服装纹样、服装文字与 Logo、鞋跟与地面接触**。
 6. 成片已自动保存在成片目录；在「作品库」可以回看、回到修图台对比，或直接在资源管理器中定位文件。
 
@@ -193,7 +208,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - **触发**：
   - push 到 `main`：运行单元测试 → 构建 NSIS + MSI + 便携版 → 上传为工作流产物 `CosRelight-windows-x64`；
-  - push `v*` 标签（如 `v0.1.1`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
+  - push `v*` 标签（如 `v0.1.2`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
 - **运行环境**：`windows-latest`，Rust stable + `x86_64-pc-windows-msvc`，Tauri CLI 2（仅作为打包 CLI，通过 npm 全局安装）。
 - **流程**：
@@ -207,7 +222,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 验证记录
 
-- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含 v0.1.1 新增的高P 双方向提示词与日志脱敏/轮转测试），NSIS / MSI / portable 构建成功。
+- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含高P 双方向提示词与日志脱敏/轮转测试），NSIS / MSI / portable 构建成功。
+- **v0.1.2 主屏 HUD 验证**（真实 WebView2 构建产物 + 浏览器交互自动化）：
+  - 开始精修后主屏立即出现 `.processing-hud`，日志无需打开抽屉即可在画面内滚动；侧边日志抽屉保持关闭；
+  - 四阶段轨道按 `开始/提示词 → 请求 → 响应/整理 → 保存/完成` 实时点亮，计时、照片/高P 方向/`SEQ 01 / 04` 批次徽标、阶段说明与行数同步更新；
+  - 18 个粒子、扫描光束、横向激光、四角霓虹与旋转能量核心等特效正常渲染；日志行带时间、阶段徽标、主消息与详情，并随事件实时追加；
+  - HUD「展开日志」可在精修中同时打开完整日志抽屉；「停止」可立即中止并恢复主界面；精修结束后 HUD 自动收起并回到成片对比；
+  - 1200×760 小窗口下 HUD 控制台、阶段轨道与标题不重叠、不溢出；真实 WebView2 中 18 项 HUD 相关断言全部通过。
 - **v0.1.0 真实桌面端到端验证**（构建出的便携版 exe 在 Windows 11 WebView2 中运行，连接本地 mock New API，不调用任何真实计费渠道）：配置测试/模型拉取、凭据库、EXIF 方向、4:5 同裁剪导出、Images URL 返回、Chat Markdown 返回、自动回退、`size`/`modalities` 重试、批量、失败重试、取消在途请求（约 0.3s）、重启持久化。
 - **v0.1.1 真实桌面端到端验证**（同样使用构建产物 + 本地 mock 网关）：
   - 全新启动：主界面只显示「New API 未配置」；配置后只显示「New API 已配置」，主界面 / 使用指南中均不出现已配置的 API 地址、示例域名或 API Key；`config.json` 不含 Key，Windows 凭据管理器可读到 `CosRelight.newapi`。

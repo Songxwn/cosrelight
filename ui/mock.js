@@ -288,7 +288,7 @@
   const handlers = {
     async get_bootstrap() {
       return {
-        version: "0.1.1",
+        version: "0.1.2",
         settings: { ...settings },
         presets: PRESETS,
         library: library.map((item) => toUi(item)),

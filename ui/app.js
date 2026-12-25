@@ -242,7 +242,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.1.1",
+    version: "0.1.2",
     settings: null,
     presets: [],
     photos: [],
@@ -264,6 +264,7 @@
     logFilter: "all",
     logDrawerOpen: false,
     unreadLogs: 0,
+    hudSession: null,
   };
 
   let modalKind = null;
@@ -458,7 +459,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.1.1"}`;
+    if (version) version.textContent = `v${state.version || "0.1.2"}`;
     updateNavBadges();
     updateLogButton();
   }
@@ -578,10 +579,19 @@
     if (!entry || !entry.message) return;
     if (entry.id && state.logs.some((e) => e.id === entry.id)) return;
     state.logs.push(entry);
-    if (state.logs.length > 400) state.logs.splice(0, state.logs.length - 400);
+    if (state.logs.length > 400) {
+      const removed = state.logs.length - 400;
+      state.logs.splice(0, removed);
+      if (state.hudSession) state.hudSession.startIndex = Math.max(0, state.hudSession.startIndex - removed);
+    }
     if (!state.logDrawerOpen) state.unreadLogs = Math.min(99, state.unreadLogs + 1);
     updateLogButton();
     if (state.logDrawerOpen) renderLogList(false);
+    // Main-screen live HUD: append the event that belongs to the running photo.
+    if (state.hudSession && entry.photoId === state.hudSession.photoId && document.getElementById("hudLogList")) {
+      state.hudSession.count = (state.hudSession.count || 0) + 1;
+      appendHudLine(entry, true);
+    }
   }
 
   function logsToText() {
@@ -781,11 +791,129 @@
     $("#emptyGuideBtn")?.addEventListener("click", () => setNav("guide"));
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Live processing HUD (main-screen logs)                              */
+  /* ------------------------------------------------------------------ */
+
+  const HUD_STEPS = [
+    { code: "PROMPT", label: "提示词编译" },
+    { code: "REQUEST", label: "模型请求" },
+    { code: "RENDER", label: "整理成片" },
+    { code: "DELIVER", label: "保存完成" },
+  ];
+
+  const HUD_STAGE_STEP = {
+    start: 0,
+    prompt: 0,
+    request: 1,
+    retry: 1,
+    fallback: 1,
+    response: 2,
+    result: 2,
+    save: 3,
+    done: 3,
+  };
+
+  const HUD_STAGE_PHASE = {
+    start: "初始化精修管线，装载方案与保护规则…",
+    prompt: "提示词与契约已编译，正在建立模型请求…",
+    request: "请求已发送，等待图像大模型生成…",
+    retry: "参数被网关拒绝，正在自动去参重试…",
+    fallback: "协议不匹配，正在切换备用链路…",
+    response: "图片已接收，正在整理成片…",
+    result: "正在裁切、缩放与编码成片…",
+    save: "成片已写入目录，正在刷新预览…",
+    done: "精修完成",
+    error: "交互失败，请查看错误详情",
+    cancel: "任务已中止",
+  };
+
+  const HUD_PARTICLES = Array.from({ length: 18 }, (_, i) => ({
+    x: (i * 37 + 11) % 100,
+    delay: -(((i * 7) % 19) * 0.55).toFixed(2),
+    dur: (5 + (i % 5) * 1.35).toFixed(2),
+    size: 2 + ((i * 3) % 4),
+    drift: (((i % 3) - 1) * 34).toFixed(0),
+    opacity: (0.25 + ((i * 13) % 50) / 100).toFixed(2),
+  }));
+
+  function hudLevel(level) {
+    return ["success", "warn", "error", "info"].includes(level) ? level : "info";
+  }
+
+  function hudLineInner(entry) {
+    const stageLabel = LOG_STAGE_LABELS[entry.stage] || entry.stage || "过程";
+    const message = redactLogText(entry.message || "");
+    const detail = redactLogText(entry.detail || "");
+    return `<span class="hud-t">${esc(shortLogTime(entry.ts))}</span><span class="hud-b">${esc(stageLabel)}</span><span class="hud-x"><b>${esc(message)}</b>${detail ? `<em title="${esc(detail)}">${esc(detail)}</em>` : ""}</span>`;
+  }
+
+  function updateHudCount() {
+    const el = $("#hudLogCount");
+    if (el) el.textContent = `${(state.hudSession && state.hudSession.count) || 0} LINES`;
+  }
+
+  function updateHudStage(stage) {
+    const hud = $(".processing-hud");
+    if (!hud) return;
+    const idx = HUD_STAGE_STEP[stage];
+    if (idx !== undefined) {
+      const allDone = stage === "done";
+      $$(".hud-step", hud).forEach((el, i) => {
+        el.classList.toggle("done", i < idx || (allDone && i <= idx));
+        el.classList.toggle("active", !allDone && i === idx);
+        el.classList.toggle("complete", allDone && i === idx);
+      });
+    }
+    const phase = $("#hudPhase");
+    if (phase && HUD_STAGE_PHASE[stage]) phase.textContent = HUD_STAGE_PHASE[stage];
+    hud.dataset.stage = stage || "start";
+    hud.classList.toggle("hud-danger", stage === "error" || stage === "cancel");
+  }
+
+  function appendHudLine(entry, animate = true) {
+    const list = $("#hudLogList");
+    if (!list) return;
+    const placeholder = list.querySelector(".hud-placeholder");
+    if (placeholder) placeholder.remove();
+    $$(".hud-line.latest", list).forEach((el) => el.classList.remove("latest"));
+    const line = document.createElement("div");
+    line.className = `hud-line lvl-${hudLevel(entry.level)} latest${animate ? " hud-in" : ""}`;
+    line.innerHTML = hudLineInner(entry);
+    list.appendChild(line);
+    while (list.children.length > 9) list.removeChild(list.firstElementChild);
+    list.scrollTop = list.scrollHeight;
+    updateHudStage(entry.stage || "start");
+    updateHudCount();
+  }
+
+  function hydrateHud() {
+    const list = $("#hudLogList");
+    if (!list) return;
+    const session = state.hudSession;
+    const entries = session ? state.logs.slice(session.startIndex).filter((entry) => entry.photoId === session.photoId) : [];
+    if (session) session.count = entries.length;
+    if (!entries.length) {
+      list.innerHTML = `<div class="hud-placeholder"><span class="hud-typing"><i></i><i></i><i></i></span><span>正在建立模型交互通道，等待后端日志流…</span></div>`;
+      updateHudStage("start");
+    } else {
+      list.innerHTML = entries
+        .slice(-9)
+        .map((entry) => `<div class="hud-line lvl-${hudLevel(entry.level)}${entry === entries[entries.length - 1] ? " latest" : ""}">${hudLineInner(entry)}</div>`)
+        .join("");
+      updateHudStage(entries[entries.length - 1].stage || "start");
+      list.scrollTop = list.scrollHeight;
+    }
+    updateHudCount();
+  }
+
   function renderViewer() {
     const viewer = $("#viewer");
     if (!viewer) return;
     const p = getActivePhoto();
     if (!p) {
+      viewer.classList.remove("is-processing");
+      state.hudSession = null;
       viewer.innerHTML = emptyStateHtml();
       bindEmptyState();
       return;
@@ -793,6 +921,7 @@
 
     const preview = state.previewCache.get(p.id);
     const processing = p.status === "processing";
+    viewer.classList.toggle("is-processing", processing);
     if (!preview || !preview.before) {
       viewer.innerHTML = `<div class="viewer-canvas"><div class="viewer-loading"><div class="spinner"></div><span>正在准备预览…</span></div></div>`;
       return;
@@ -833,17 +962,62 @@
 
     let overlays = "";
     if (processing) {
+      const preset = getPreset(p.presetId);
+      const isHighp = preset.id === "highp";
+      const variantLabel = isHighp ? ` · ${highpMode(p.highpVariant).label}` : "";
       const elapsed = Math.max(0, (Date.now() - (state.batch.photoStartedAt || Date.now())) / 1000).toFixed(1);
-      const progressText = state.batch.running && state.batch.total > 1 ? `第 ${state.batch.index || 1} / ${state.batch.total} 张 · ${esc(truncate(p.name, 22))}` : "AI 正在理解光线、妆造与保护点";
-      overlays += `<div class="processing-overlay">
-        <div class="processing-card">
-          <div class="proc-spinner"></div>
-          <div class="proc-text">
-            <strong>正在精修 · ${esc(getPreset(p.presetId).name)}</strong>
-            <span>${progressText} · 已用时 <b id="procElapsed">${elapsed}s</b></span>
+      if (!state.hudSession || state.hudSession.photoId !== p.id) {
+        state.hudSession = { photoId: p.id, startIndex: state.logs.length, count: 0 };
+      }
+      const particles = HUD_PARTICLES.map((x) => `<i style="--x:${x.x}%;--d:${x.delay}s;--t:${x.dur}s;--s:${x.size}px;--drift:${x.drift}px;--o:${x.opacity}"></i>`).join("");
+      const steps = HUD_STEPS.map(
+        (step, i) => `<div class="hud-step" data-hud-step="${i}"><span class="hud-step-node"><i></i></span><span class="hud-step-copy"><em>${step.code}</em><b>${step.label}</b></span></div>`
+      ).join("");
+      const batchChip = state.batch.running && state.batch.total > 1 ? `<span class="hud-chip hud-chip-batch">SEQ ${String(state.batch.index || 1).padStart(2, "0")} / ${String(state.batch.total).padStart(2, "0")}</span>` : "";
+      overlays += `<div class="processing-hud" data-stage="start">
+        <div class="hud-fx" aria-hidden="true">
+          <span class="hud-grid"></span>
+          <span class="hud-beam"></span>
+          <span class="hud-scanline"></span>
+          <span class="hud-corner tl"></span><span class="hud-corner tr"></span><span class="hud-corner bl"></span><span class="hud-corner br"></span>
+          <span class="hud-particles">${particles}</span>
+        </div>
+        <div class="hud-head">
+          <div class="hud-title">
+            <span class="hud-orb"><i></i></span>
+            <div>
+              <span class="hud-kicker">NEURAL RETOUCH ENGINE <em>· LIVE</em></span>
+              <strong>AI 精修进行中<span class="hud-dots"><i>.</i><i>.</i><i>.</i></span></strong>
+            </div>
           </div>
-          <button class="btn btn-small btn-ghost" id="viewerLogBtn" type="button">${icon("terminal")} 日志</button>
-          <button class="btn btn-small btn-danger-ghost" id="viewerStopBtn" type="button" data-stop-batch ${state.batch.cancelRequested ? "disabled" : ""}>${icon("stop")} ${state.batch.cancelRequested ? "正在停止…" : "停止"}</button>
+          <div class="hud-metrics">
+            ${batchChip}
+            <span class="hud-chip hud-chip-name" title="${esc(p.name)}">${esc(truncate(p.name, 20))}</span>
+            <span class="hud-chip hud-chip-accent">${esc(preset.name)}${esc(variantLabel)}</span>
+            <span class="hud-chip hud-chip-timer">T+ <b id="procElapsed">${elapsed}s</b></span>
+          </div>
+        </div>
+        <div class="hud-steps">${steps}</div>
+        <div class="hud-console">
+          <div class="hud-console-bar">
+            <div class="hud-console-label">
+              <span class="hud-rec"></span>
+              <span class="hud-console-title">LIVE MODEL TRACE</span>
+              <em>模型交互实时日志</em>
+              <span class="hud-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+            <div class="hud-console-actions">
+              <button class="hud-mini-btn" id="viewerLogBtn" type="button" title="在右侧打开完整日志">${icon("terminal")} 展开日志</button>
+              <button class="hud-mini-btn hud-mini-stop" id="viewerStopBtn" type="button" data-stop-batch ${state.batch.cancelRequested ? "disabled" : ""}>${icon("stop")} ${state.batch.cancelRequested ? "正在停止…" : "停止"}</button>
+            </div>
+          </div>
+          <div class="hud-console-body" id="hudLogList"></div>
+          <div class="hud-console-foot">
+            <span class="hud-progress"><i></i></span>
+            <span class="hud-phase" id="hudPhase">${HUD_STAGE_PHASE.start}</span>
+            <span class="hud-cursor" aria-hidden="true"></span>
+            <span class="hud-line-count" id="hudLogCount">0 LINES</span>
+          </div>
         </div>
       </div>`;
     } else if (p.status === "failed" && p.error) {
@@ -860,6 +1034,7 @@
     $("#retryBtn", viewer)?.addEventListener("click", () => {
       if (!state.batch.running) runBatch(true);
     });
+    if (processing) hydrateHud();
     if (mode === "split") bindCompare();
   }
 
@@ -1586,6 +1761,10 @@
     const targets = onlyCurrent ? [state.activeId].filter(Boolean) : state.photos.map((p) => p.id);
     if (!targets.length) return;
 
+    // The processing HUD now lives on the main screen; close the side drawer so
+    // nothing covers the controls or the viewer.
+    if (state.logDrawerOpen) openLogDrawer(false);
+
     try {
       await flushOptionSaves();
       await invoke("begin_batch");
@@ -1627,6 +1806,9 @@
       });
       state.compareMode = "before";
       state.split = 0;
+      // Everything logged from this index onward belongs to the live HUD for
+      // this photo; a mid-run re-render rebuilds the console from this slice.
+      state.hudSession = { photoId: p.id, startIndex: state.logs.length, count: 0 };
       refreshStudio();
       startPhotoTimer();
 
@@ -1694,6 +1876,7 @@
         failedIds.push(p.id);
       }
 
+      state.hudSession = null;
       renderTopbar();
       refreshStudio();
 
@@ -1704,6 +1887,7 @@
     }
 
     stopPhotoTimer();
+    state.hudSession = null;
     const { succeeded, failed, total, done, cancelRequested } = state.batch;
     const wasCancelled = cancelRequested || stopped;
     state.batch = idleBatch();
@@ -2472,7 +2656,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.1.1";
+      state.version = (data && data.version) || "0.1.2";
       state.settings = (data && data.settings) || null;
       state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
       state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({
