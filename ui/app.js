@@ -242,7 +242,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.1.2",
+    version: "0.1.3",
     settings: null,
     presets: [],
     photos: [],
@@ -269,6 +269,8 @@
 
   let modalKind = null;
   let settingsClearKey = false;
+  let settingsDirty = false;
+  let settingsSaving = false;
   let pendingOptionSaves = new Map();
   let optionSaveTimer = null;
 
@@ -379,6 +381,8 @@
     if (root) root.innerHTML = "";
     modalKind = null;
     settingsClearKey = false;
+    settingsDirty = false;
+    settingsSaving = false;
   }
 
   function openConfirm({ title, message, sub = "", confirmText = "确认", cancelText = "取消", danger = false, onConfirm }) {
@@ -459,7 +463,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.1.2"}`;
+    if (version) version.textContent = `v${state.version || "0.1.3"}`;
     updateNavBadges();
     updateLogButton();
   }
@@ -1942,6 +1946,8 @@
     if (!state.settings) return;
     if (modalKind) closeModal();
     settingsClearKey = false;
+    settingsDirty = false;
+    settingsSaving = false;
     const s = state.settings;
     const models = state.fetchedModels;
     const quick = quickModelList(models);
@@ -1955,7 +1961,7 @@
           <div>
             <span class="eyebrow">PREFERENCES</span>
             <h2 id="settingsTitle">接入与导出设置</h2>
-            <p>支持 New API / One API / 任意 OpenAI 兼容图像网关。所有配置只保存在这台电脑。</p>
+            <p>支持 New API / One API / 任意 OpenAI 兼容图像网关。所有配置只保存在这台电脑，关闭窗口时自动保存修改。</p>
           </div>
           <button class="modal-close" id="settingsCloseBtn" type="button" title="关闭">${icon("x")}</button>
         </div>
@@ -1971,12 +1977,13 @@
                 <p class="field-hint" id="apiRootPreview">实际请求地址：${s.apiRoot ? esc(s.apiRoot) : "尚未填写"}</p>
               </div>
               <div class="field span-2">
-                <label for="setApiKey">API Key <small id="keyStateHint">${s.hasApiKey ? "已保存 · 留空保持不变" : "必填 · 形如 sk-..."}</small></label>
+                <label for="setApiKey">API Key <small id="keyStateHint" class="key-state ${s.hasApiKey ? "saved" : "missing"}">${s.hasApiKey ? "● 已保存 · 留空保持不变" : "● 未保存 · 必填"}</small></label>
                 <div class="input-wrap">
                   <input id="setApiKey" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="${s.hasApiKey ? "已安全保存，留空不修改" : "sk-..."}" />
                   <button class="input-icon-btn" id="toggleKeyBtn" type="button" title="显示 / 隐藏 Key">${icon("eye")}</button>
                 </div>
-                ${s.hasApiKey ? `<p class="field-hint"><button type="button" class="link-btn" id="clearKeyBtn">清除已保存的 Key</button></p>` : ""}
+                <p class="field-hint" id="keyHelpText">${s.hasApiKey ? "已保存在 Windows 凭据管理器；出于安全不回显，留空不会覆盖。" : "尚未保存 API Key；填写后会保存到 Windows 凭据管理器。"}</p>
+                ${s.hasApiKey ? `<p class="field-hint" style="margin-top:-2px"><button type="button" class="link-btn" id="clearKeyBtn">清除已保存的 Key</button></p>` : ""}
               </div>
               <div class="field span-2">
                 <label for="setModel">修图模型 <small><button type="button" class="link-btn" id="fetchModelsBtn">${icon("refresh")} 拉取令牌下的模型</button></small></label>
@@ -2063,9 +2070,10 @@
           </section>
         </div>
         <div class="modal-foot">
-          <span class="foot-note">${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件。</span>
+          <span class="foot-note" id="settingsFootNote">${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件 · 关闭时自动保存修改</span>
           <div class="foot-actions">
-            <button class="btn btn-ghost" id="settingsCancelBtn" type="button">取消</button>
+            <button class="btn btn-text" id="discardSettingsBtn" type="button" hidden>放弃更改</button>
+            <button class="btn btn-ghost" id="settingsCancelBtn" type="button" title="有修改时会先自动保存">关闭</button>
             <button class="btn btn-primary" id="settingsSaveBtn" type="button">${icon("check")} 保存设置</button>
           </div>
         </div>
@@ -2085,23 +2093,113 @@
     });
   }
 
+  function updateSettingsKeyUi() {
+    const root = $("#modalRoot");
+    const keyInput = $("#setApiKey", root);
+    const hint = $("#keyStateHint", root);
+    const help = $("#keyHelpText", root);
+    const clearBtn = $("#clearKeyBtn", root);
+    if (!keyInput || !hint) return;
+    const saved = !!(state.settings && state.settings.hasApiKey);
+    const typed = !!keyInput.value.trim();
+    if (settingsClearKey && typed) {
+      hint.textContent = "● 将替换为新 Key";
+      hint.className = "key-state pending";
+      if (help) help.textContent = "保存后先清除旧 Key，再写入这里输入的新 Key。";
+      keyInput.placeholder = "输入新 Key 后将替换旧 Key";
+    } else if (settingsClearKey) {
+      hint.textContent = "● 保存后将清除已保存的 Key";
+      hint.className = "key-state missing";
+      if (help) help.textContent = "关闭或保存后会清除 Windows 凭据管理器中的旧 Key；也可直接输入新 Key 替换。";
+      keyInput.placeholder = "保存后将清除旧 Key，可在此输入新 Key";
+    } else if (typed) {
+      hint.textContent = "● 将保存新 Key";
+      hint.className = "key-state pending";
+      if (help) help.textContent = "保存后写入 Windows 凭据管理器，并替换旧 Key。";
+      keyInput.placeholder = "sk-...";
+    } else if (saved) {
+      hint.textContent = "● 已保存 · 留空保持不变";
+      hint.className = "key-state saved";
+      if (help) help.textContent = "已保存在 Windows 凭据管理器；出于安全不回显，留空不会覆盖。";
+      keyInput.placeholder = "已安全保存，留空不修改";
+    } else {
+      hint.textContent = "● 未保存 · 必填";
+      hint.className = "key-state missing";
+      if (help) help.textContent = "尚未保存 API Key；填写后会保存到 Windows 凭据管理器。";
+      keyInput.placeholder = "sk-...";
+    }
+    if (clearBtn) clearBtn.textContent = settingsClearKey ? "取消清除" : "清除已保存的 Key";
+  }
+
+  function updateSettingsDirtyUi() {
+    const note = $("#settingsFootNote");
+    if (note) {
+      note.classList.toggle("dirty", settingsDirty);
+      note.innerHTML = settingsDirty
+        ? `${icon("info")} 有未保存的更改 · 关闭窗口时会自动保存`
+        : `${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件 · 关闭时自动保存修改`;
+    }
+    const discard = $("#discardSettingsBtn");
+    if (discard) discard.hidden = !settingsDirty;
+    const saveBtn = $("#settingsSaveBtn");
+    if (saveBtn) saveBtn.classList.toggle("dirty-pulse", settingsDirty);
+  }
+
+  function markSettingsDirty() {
+    if (settingsDirty) return;
+    settingsDirty = true;
+    updateSettingsDirtyUi();
+  }
+
+  async function requestCloseSettings() {
+    if (modalKind !== "settings" || settingsSaving) return;
+    if (!settingsDirty) {
+      closeModal();
+      return;
+    }
+    // Saving on close means a configured gateway is never lost just because
+    // the window was dismissed with X, Esc, backdrop or the "关闭" button.
+    await handleSaveSettings();
+  }
+
   function bindSettingsModal() {
     const root = $("#modalRoot");
     const backdrop = $("#settingsBackdrop", root);
+    const dialog = $("#settingsBackdrop .modal", root);
     const baseInput = $("#setBaseUrl", root);
     const apiKeyInput = $("#setApiKey", root);
     const protocolHelp = $("#protocolHelp", root);
 
-    $("#settingsCloseBtn", root)?.addEventListener("click", closeModal);
-    $("#settingsCancelBtn", root)?.addEventListener("click", closeModal);
+    $("#settingsCloseBtn", root)?.addEventListener("click", requestCloseSettings);
+    $("#settingsCancelBtn", root)?.addEventListener("click", requestCloseSettings);
+    $("#discardSettingsBtn", root)?.addEventListener("click", () => {
+      closeModal();
+      toast("已放弃未保存的更改。", "info");
+    });
     backdrop?.addEventListener("mousedown", (event) => {
-      if (event.target === backdrop) closeModal();
+      if (event.target === backdrop) requestCloseSettings();
+    });
+
+    // Any typing/toggling inside the dialog marks the form as dirty.
+    dialog?.addEventListener("input", markSettingsDirty);
+    dialog?.addEventListener("change", markSettingsDirty);
+
+    // Enter inside an input/select saves (IME composition is ignored).
+    dialog?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      const tag = event.target && event.target.tagName;
+      if (tag === "INPUT" || tag === "SELECT") {
+        event.preventDefault();
+        handleSaveSettings();
+      }
     });
 
     baseInput?.addEventListener("input", () => {
       const preview = $("#apiRootPreview", root);
       if (preview) preview.textContent = `实际请求地址：${previewApiRoot(baseInput.value) || "尚未填写"}`;
     });
+
+    apiKeyInput?.addEventListener("input", updateSettingsKeyUi);
 
     $("#toggleKeyBtn", root)?.addEventListener("click", (event) => {
       if (!apiKeyInput) return;
@@ -2110,14 +2208,10 @@
       event.currentTarget.innerHTML = icon(show ? "eyeOff" : "eye");
     });
 
-    $("#clearKeyBtn", root)?.addEventListener("click", (event) => {
+    $("#clearKeyBtn", root)?.addEventListener("click", () => {
       settingsClearKey = !settingsClearKey;
-      event.currentTarget.textContent = settingsClearKey ? "取消清除" : "清除已保存的 Key";
-      const hint = $("#keyStateHint", root);
-      if (hint) hint.textContent = settingsClearKey ? "保存后将清除已保存的 Key" : "已保存 · 留空保持不变";
-      if (apiKeyInput) {
-        apiKeyInput.placeholder = settingsClearKey ? "保存后将清除旧 Key，可在此输入新 Key" : "已安全保存，留空不修改";
-      }
+      updateSettingsKeyUi();
+      markSettingsDirty();
     });
 
     $$('input[name="setProtocol"]', root).forEach((radio) => {
@@ -2133,6 +2227,7 @@
           if (input) {
             input.value = chip.dataset.model || "";
             input.focus();
+            markSettingsDirty();
           }
         });
       });
@@ -2145,7 +2240,10 @@
     $("#pickOutputDirBtn", root)?.addEventListener("click", async () => {
       try {
         const dir = await invoke("pick_output_dir");
-        if (dir) $("#setOutputDir", root).value = dir;
+        if (dir) {
+          $("#setOutputDir", root).value = dir;
+          markSettingsDirty();
+        }
       } catch (error) {
         toast(normalizeError(error), "error");
       }
@@ -2157,6 +2255,7 @@
         const jpg = btn.dataset.format !== "png";
         const quality = $("#setJpegQuality", root);
         if (quality) quality.disabled = !jpg;
+        markSettingsDirty();
       });
     });
 
@@ -2166,6 +2265,8 @@
     });
 
     $("#settingsSaveBtn", root)?.addEventListener("click", handleSaveSettings);
+    updateSettingsKeyUi();
+    updateSettingsDirtyUi();
   }
 
   function readSettingsForm() {
@@ -2271,6 +2372,7 @@
             if (field) {
               field.value = chip.dataset.model || "";
               field.focus();
+              markSettingsDirty();
             }
           });
         });
@@ -2291,6 +2393,7 @@
   }
 
   async function handleSaveSettings() {
+    if (settingsSaving) return;
     const input = readSettingsForm();
     if (!input.baseUrl) {
       showSettingsError("请填写 New API Base URL，例如 https://your-newapi.example.com。", "setBaseUrl");
@@ -2309,24 +2412,30 @@
       showSettingsError("请选择成片保存目录。", "setOutputDir");
       return;
     }
+    // Clearing the saved key on its own is allowed. A typed key replaces it.
     if (!state.settings.hasApiKey && !input.apiKey && !settingsClearKey) {
       showSettingsError("请填写 API Key（sk-...），它会被保存到 Windows 凭据管理器。", "setApiKey");
       return;
     }
-    if (settingsClearKey && !input.apiKey) {
-      showSettingsError("已选择清除 API Key：请同时输入新的 Key，或取消「清除已保存的 Key」后再保存。", "setApiKey");
-      return;
-    }
+    settingsSaving = true;
     const btn = $("#settingsSaveBtn");
     setButtonLoading(btn, true, "正在保存…");
     try {
       const updated = await invoke("save_settings", { input });
+      const keyWasCleared = !!input.clearApiKey && !input.apiKey;
       state.settings = updated;
+      settingsDirty = false;
+      settingsSaving = false;
       closeModal();
       renderAll();
       if (state.nav === "studio") window.requestAnimationFrame(fitCompareFrame);
-      toast("New API 与导出设置已保存。", "success", "设置已更新");
+      if (keyWasCleared) {
+        toast("设置已保存；已清除保存的 API Key。", "info", "API Key 已清除");
+      } else {
+        toast("设置已保存到本机，重启应用后仍然有效。", "success", "设置已更新");
+      }
     } catch (error) {
+      settingsSaving = false;
       setButtonLoading(btn, false);
       showSettingsError(normalizeError(error));
     }
@@ -2487,7 +2596,7 @@
           <ol class="guide-list">
             <li><span class="li-num">1</span><span>在 New API 控制台创建令牌，确认令牌拥有你要使用的图像模型权限。</span></li>
             <li><span class="li-num">2</span><span>打开右上角「设置」，填写 Base URL（例如 <span class="guide-code">https://你的-New-API-域名</span>）与 API Key，先点「测试连接」。主界面不会显示你的 API 地址。</span></li>
-            <li><span class="li-num">3</span><span>点「拉取令牌下的模型」选择模型，协议保持「自动推荐」即可；保存后回到修图台开始精修。</span></li>
+            <li><span class="li-num">3</span><span>点「拉取令牌下的模型」选择模型，协议保持「自动推荐」即可；点「保存设置」、按回车或直接关闭设置窗口都会自动保存。已保存的 API Key 不会回显，留空表示保持不变。</span></li>
           </ol>
           <div class="guide-protocol">
             <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回。</span></div>
@@ -2597,7 +2706,10 @@
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
       if (event.key === "Escape") {
-        if (modalKind) {
+        if (modalKind === "settings") {
+          event.preventDefault();
+          requestCloseSettings();
+        } else if (modalKind) {
           closeModal();
           event.preventDefault();
         } else if (state.logDrawerOpen) {
@@ -2656,7 +2768,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.1.2";
+      state.version = (data && data.version) || "0.1.3";
       state.settings = (data && data.settings) || null;
       state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
       state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({

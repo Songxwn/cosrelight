@@ -38,6 +38,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -3544,6 +3548,42 @@ svg {
   color: var(--faint);
   font-size: 10.5px;
   font-weight: 400;
+}
+
+.field > label small.key-state {
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.key-state.saved {
+  color: #8ff0da;
+}
+
+.key-state.pending {
+  color: #ffd38a;
+}
+
+.key-state.missing {
+  color: #ffb3bd;
+}
+
+.modal-foot .foot-note.dirty {
+  color: #ffd38a;
+}
+
+.btn-primary.dirty-pulse {
+  animation: savePulse 1.7s ease-in-out infinite;
+}
+
+@keyframes savePulse {
+  0%,
+  100% {
+    box-shadow: 0 10px 26px rgba(232, 108, 191, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(255, 196, 107, 0.22), 0 14px 34px rgba(232, 108, 191, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  }
 }
 
 .input,

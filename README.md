@@ -132,6 +132,18 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - API Key 存入 **Windows 凭据管理器**（服务名 `CosRelight.newapi`）；若系统凭据库不可用，才回退到本机应用数据目录下的配置文件中。
 - 队列、选项与历史在重启后恢复；上次意外中断的「处理中」照片会自动恢复为待修。
 
+### 设置保存与 API Key 状态（v0.1.3）
+
+- **关闭即保存**：设置窗口内任何修改都会被标记为「有未保存的更改」。点击「关闭」、右上角 `X`、按 `Esc` 或点击遮罩关闭时，如果表单通过校验，会自动调用保存并提示「设置已保存到本机，重启应用后仍然有效」；如果校验不通过（例如 Base URL 为空），窗口会保持打开并定位到错误字段，不会丢失输入。
+- **回车保存**：在 Base URL、API Key、模型、超时等输入框或下拉框中按 `Enter` 可直接保存并关闭。
+- **放弃更改**：存在未保存修改时，底部会出现「放弃更改」链接，点击可丢弃本次编辑。
+- **API Key 状态一目了然**：
+  - `● 已保存 · 留空保持不变`：凭据库中已有 Key；输入框故意留空且不回显，留空保存不会覆盖旧 Key（输入框下方有明确说明）。
+  - `● 未保存 · 必填`：尚未保存 Key。
+  - `● 将保存新 Key` / `● 将替换为新 Key`：已输入新 Key，保存后写入（或先清除再写入）Windows 凭据管理器。
+  - `● 保存后将清除已保存的 Key`：已点击「清除已保存的 Key」；单独清除 Key 现在可以直接保存，不需要同时填写新 Key。
+- **修复边界缺陷**：此前同时执行「清除旧 Key + 输入新 Key」时，后端会清除旧 Key 却忽略新 Key；v0.1.3 改为先清除再写入新 Key，并同步修正前端校验与模拟后端。
+
 ### New API 接入
 
 在「设置 → New API 连接」中填写：
@@ -174,9 +186,9 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 从 [Releases](https://github.com/Songxwn/cosrelight/releases/latest) 下载任一 Windows x64 产物：
 
-- `CosRelight_0.1.2_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
-- `CosRelight_0.1.2_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.1.2_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.1.3_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
+- `CosRelight_0.1.3_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.1.3_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务。安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源并选择「仍要运行」。
 
@@ -187,7 +199,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 1. 打开应用右上角「设置」。
 2. 填写 Base URL 与 API Key，点击「测试连接」（只调用 `/v1/models`，不消耗生图额度）。
 3. 点击「拉取令牌下的模型」，从推荐项里选择修图模型（或手动输入）；协议保持「自动推荐」。
-4. 按需修改成片目录、格式、尺寸与上传长边，点击「保存设置」。
+4. 按需修改成片目录、格式、尺寸与上传长边。点击「保存设置」、按回车、点击「关闭」，或直接按 `Esc` / 点遮罩关闭窗口，都会自动保存已修改且通过校验的设置。API Key 状态会明确显示「已保存 / 未保存 / 将保存新 Key / 将替换为新 Key」；已保存的 Key 出于安全不回显，留空表示保持不变。如需清除 Key，点击「清除已保存的 Key」后关闭即可；也可在清除后直接输入新 Key 完成替换。
 
 ### 3. 开始返图
 
@@ -208,7 +220,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - **触发**：
   - push 到 `main`：运行单元测试 → 构建 NSIS + MSI + 便携版 → 上传为工作流产物 `CosRelight-windows-x64`；
-  - push `v*` 标签（如 `v0.1.2`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
+  - push `v*` 标签（如 `v0.1.3`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
 - **运行环境**：`windows-latest`，Rust stable + `x86_64-pc-windows-msvc`，Tauri CLI 2（仅作为打包 CLI，通过 npm 全局安装）。
 - **流程**：

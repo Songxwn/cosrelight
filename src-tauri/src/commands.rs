@@ -128,9 +128,12 @@ pub fn save_settings(input: SettingsInput, state: State<'_, AppState>) -> Result
     cfg.apply_input(&input);
     cfg.normalize(&state.default_output_dir);
 
+    // Clearing and replacing can be requested together: remove the old secret
+    // first, then store a newly typed key so it is never dropped.
     if input.clear_api_key {
         config::clear_api_key(&mut cfg);
-    } else if let Some(key) = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+    }
+    if let Some(key) = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         config::store_api_key(&mut cfg, key);
     }
 

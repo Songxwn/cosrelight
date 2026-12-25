@@ -1,6 +1,6 @@
 [package]
 name = "cosrelight"
-version = "0.1.2"
+version = "0.1.3"
 description = "CosRelight - automated cosplay and convention photo retouching studio powered by New API image models"
 authors = ["Songxwn"]
 edition = "2021"

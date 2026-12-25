@@ -288,7 +288,7 @@
   const handlers = {
     async get_bootstrap() {
       return {
-        version: "0.1.2",
+        version: "0.1.3",
         settings: { ...settings },
         presets: PRESETS,
         library: library.map((item) => toUi(item)),
@@ -313,7 +313,7 @@
         }
       }
       if (input.clearApiKey) settings.hasApiKey = false;
-      else if (input.apiKey && input.apiKey.trim()) settings.hasApiKey = true;
+      if (input.apiKey && input.apiKey.trim()) settings.hasApiKey = true;
       settings.apiRoot = apiRoot(settings.baseUrl);
       await delay(180);
       return { ...settings };
