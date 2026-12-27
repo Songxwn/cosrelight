@@ -40,6 +40,17 @@
     "doubao-seededit-3.0-i2i",
     "seedream-4.0",
   ];
+  const BAILIAN_DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com";
+  const BAILIAN_DEFAULT_MODEL = "qwen-image-3.0-pro";
+  const BAILIAN_MODELS = [
+    "qwen-image-3.0-pro",
+    "qwen-image-3.0",
+    "qwen-image-2.1-pro",
+    "qwen-image-2.1-turbo",
+    "qwen-image-2.0-pro",
+    "qwen-image-2.0",
+  ];
+  const NEWAPI_DEFAULT_MODEL = "gpt-image-1";
   const PROTOCOL_HELP = {
     auto: "自动推荐：gpt-image / qwen / seedream / flux 等走 Images API；gemini / nano-banana 等走 Chat 兼容；仅在端点或协议不匹配时回退一次。",
     images: "Images API：POST /v1/images/edits，以 multipart 上传原片、提示词和尺寸；兼容 b64_json 与图片 URL 两种返回。适合 gpt-image-1、Qwen-Image-Edit、SeedEdit、Flux Kontext 等。",
@@ -214,6 +225,35 @@
     return /\/v1$/i.test(base) ? base : `${base}/v1`;
   }
 
+  function normBailianBase(raw) {
+    let base = normUrlBase(String(raw || "").trim());
+    if (!base) return "";
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const lower = base.toLowerCase();
+      for (const suffix of [
+        "/api/v1/services/aigc/multimodal-generation/generation",
+        "/services/aigc/multimodal-generation/generation",
+        "/compatible-mode/v1",
+        "/api/v1",
+      ]) {
+        if (lower.endsWith(suffix)) {
+          base = base.slice(0, base.length - suffix.length).replace(/\/+$/, "");
+          changed = true;
+          break;
+        }
+      }
+    }
+    return base.replace(/\/+$/, "");
+  }
+
+  function previewBailianEndpoint(raw) {
+    const base = normBailianBase(raw);
+    if (!base) return "";
+    return `${base}/api/v1/services/aigc/multimodal-generation/generation`;
+  }
+
   function storageGet(key) {
     try {
       return window.localStorage.getItem(key);
@@ -242,7 +282,8 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.2.0",
+    version: "0.3.0",
+    platform: "windows",
     settings: null,
     presets: [],
     photos: [],
@@ -254,8 +295,9 @@
     compareMode: "before",
     split: 50,
     syncAll: initialSync !== "0",
-    draftOptions: { presetId: "natural", customPrompt: "", aspect: "original", cropFocus: "center", highpVariant: "cg" },
+    draftOptions: { presetId: "natural", customPrompt: "", aspect: "original", cropFocus: "center", highpVariant: "cg", zoomSubject: false, outputCount: 2 },
     fetchedModels: readStoredModels(),
+    bailianModels: [],
     batch: idleBatch(),
     importBusy: false,
     guideRendered: false,
@@ -271,8 +313,39 @@
   let settingsClearKey = false;
   let settingsDirty = false;
   let settingsSaving = false;
+  let settingsProvider = "newapi";
+  let settingsProviderDrafts = {};
   let pendingOptionSaves = new Map();
   let optionSaveTimer = null;
+
+  const MAX_OUTPUT_COUNT = 6;
+  const DEFAULT_OUTPUT_COUNT = 2;
+
+  function clampOutputCount(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return DEFAULT_OUTPUT_COUNT;
+    return Math.min(MAX_OUTPUT_COUNT, Math.max(1, Math.round(n)));
+  }
+
+  function activeProvider(settings = state.settings) {
+    return settings && settings.provider === "bailian" ? "bailian" : "newapi";
+  }
+
+  function providerShortName(provider = activeProvider()) {
+    return provider === "bailian" ? "百炼" : "New API";
+  }
+
+  function providerFullName(provider = activeProvider()) {
+    return provider === "bailian" ? "阿里云百炼" : "New API";
+  }
+
+  function isAndroid() {
+    return state.platform === "android";
+  }
+
+  function keyStorageLabel() {
+    return isAndroid() ? "应用私有配置" : "Windows 凭据管理器";
+  }
 
   function idleBatch() {
     return {
@@ -314,6 +387,8 @@
       aspect: photo.aspect || "original",
       cropFocus: photo.cropFocus || "center",
       highpVariant: photo.highpVariant === "unlimited" ? "unlimited" : "cg",
+      zoomSubject: !!photo.zoomSubject,
+      outputCount: clampOutputCount(photo.outputCount),
     };
   }
 
@@ -328,7 +403,9 @@
 
   function isConfigured() {
     const s = state.settings;
-    return !!(s && s.baseUrl && s.hasApiKey && s.model);
+    if (!s || !s.hasApiKey) return false;
+    if (activeProvider(s) === "bailian") return !!(s.bailianBaseUrl && s.bailianModel);
+    return !!(s.baseUrl && s.model);
   }
 
   function isLocked() {
@@ -447,13 +524,15 @@
   function renderTopbar() {
     if (!state.settings) return;
     const configured = isConfigured();
+    const providerName = providerShortName(activeProvider(state.settings));
     const pill = $("#gatewayPill");
     pill.className = `gateway-pill ${configured ? "online" : "offline"}`;
     // Privacy: the main UI never shows the configured gateway address.
-    pill.innerHTML = `${icon(configured ? "cloudCheck" : "cloudOff")}<span>${configured ? "New API 已配置" : "New API 未配置"}</span><span class="pill-dot"></span>`;
-    pill.title = configured ? "New API 已配置，点击查看或修改连接设置" : "点击配置 New API 地址、API Key 与模型";
+    pill.innerHTML = `${icon(configured ? "cloudCheck" : "cloudOff")}<span>${configured ? `${providerName} 已配置` : `${providerName} 未配置`}</span><span class="pill-dot"></span>`;
+    pill.title = configured ? `${providerName} 已配置，点击查看或修改连接设置` : `点击配置${providerFullName(activeProvider(state.settings))}地址、API Key 与模型`;
 
     const outputBtn = $("#outputBtn");
+    outputBtn.hidden = isAndroid();
     outputBtn.innerHTML = `${icon("folder")}<span>成片目录</span>`;
     outputBtn.title = `打开成片目录：${state.settings.outputDir || ""}`;
 
@@ -463,7 +542,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.2.0"}`;
+    if (version) version.textContent = `v${state.version || "0.3.0"}`;
     updateNavBadges();
     updateLogButton();
   }
@@ -484,6 +563,7 @@
     start: "开始",
     prompt: "提示词",
     request: "请求",
+    candidate: "候选",
     fallback: "回退",
     retry: "重试",
     response: "响应",
@@ -669,6 +749,7 @@
   function refreshStudio() {
     renderStudioToolbar();
     renderViewer();
+    renderCandidates();
     renderQueue();
     renderInspector();
   }
@@ -702,7 +783,7 @@
     const mode = canCompare ? state.compareMode : "before";
 
     const meta = p
-      ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
+      ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.zoomSubject ? `<i></i><span>拉近人物</span>` : ""}${Array.isArray(p.candidates) && p.candidates.length > 1 ? `<i></i><span>候选 ${Math.min(Number(p.selectedCandidate) || 0, p.candidates.length - 1) + 1}/${p.candidates.length}</span>` : ""}${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
       : `<span>支持 JPG / PNG / WebP / TIFF 与相机 RAW（CR2 / CR3 / NEF / ARW / RAF / DNG 等） · 可多选或直接拖入</span>`;
 
     toolbar.innerHTML = `
@@ -784,7 +865,7 @@
       <div class="empty-feats">
         <span>${icon("shield")} 保留本人神态与结构</span>
         <span>${icon("palette")} 四套精修方案</span>
-        <span>${icon("cloudCheck")} New API 模型直连</span>
+        <span>${icon("cloudCheck")} New API / 百炼直连</span>
         <span>${icon("layers")} 批量队列 + 对照验收</span>
       </div>
     </div>`;
@@ -810,6 +891,7 @@
     start: 0,
     prompt: 0,
     request: 1,
+    candidate: 1,
     retry: 1,
     fallback: 1,
     response: 2,
@@ -822,6 +904,7 @@
     start: "初始化精修管线，装载方案与保护规则…",
     prompt: "提示词与契约已编译，正在建立模型请求…",
     request: "请求已发送，等待图像大模型生成…",
+    candidate: "正在生成候选成片，逐张拉取结果…",
     retry: "参数被网关拒绝，正在自动去参重试…",
     fallback: "协议不匹配，正在切换备用链路…",
     response: "图片已接收，正在整理成片…",
@@ -935,17 +1018,20 @@
     let mode = state.compareMode;
     if (processing || !hasAfter) mode = "before";
     if (mode === "after" && !preview.after) mode = "before";
+    const candidates = Array.isArray(p.candidates) ? p.candidates : [];
+    const selectedIdx = candidates.length ? Math.min(Math.max(Number(p.selectedCandidate) || 0, 0), candidates.length - 1) : 0;
+    const candidateNote = candidates.length > 1 ? ` · 候选 ${selectedIdx + 1}/${candidates.length}` : "";
 
     let canvas = "";
     if (mode === "split") {
-      const tag = p.aspect && p.aspect !== "original" ? "原图 · 同裁剪" : "原图";
+      const tag = `${p.aspect && p.aspect !== "original" ? "原图 · 同裁剪" : "原图"}${p.zoomSubject ? " · 拉近构图" : ""}`;
       canvas = `<div class="viewer-canvas">
         <div class="compare-frame" id="compareFrame" style="--split:${clamp(state.split, 0, 100)}%">
           <img class="compare-layer after" id="compareAfterImg" src="${preview.after}" alt="成片" draggable="false" />
           <img class="compare-layer before" src="${preview.before}" alt="原图" draggable="false" />
           <div class="compare-handle"><span class="handle-knob">${icon("chevrons")}</span></div>
           <span class="compare-tag left" id="compareTagLeft">${tag}</span>
-          <span class="compare-tag right" id="compareTagRight">成片</span>
+          <span class="compare-tag right" id="compareTagRight">成片${candidateNote}</span>
         </div>
       </div>
       <div class="viewer-compare-hint">拖动中线对比 · 双击复位</div>`;
@@ -953,9 +1039,9 @@
       const isAfter = mode === "after";
       const src = isAfter ? preview.after : preview.before;
       let badge;
-      if (processing) badge = `${icon("wand")} 正在精修 · ${esc(getPreset(p.presetId).name)}`;
-      else if (isAfter) badge = `${icon("sparkles")} 成片${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}`;
-      else badge = `${icon("image")} 原图${p.aspect && p.aspect !== "original" ? " · 同裁剪" : ""}${hasAfter ? "" : " · 未精修"}`;
+      if (processing) badge = `${icon("wand")} 正在精修 · ${esc(getPreset(p.presetId).name)}${p.zoomSubject ? " · 拉近人物" : ""}`;
+      else if (isAfter) badge = `${icon("sparkles")} 成片${candidateNote}${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}`;
+      else badge = `${icon("image")} 原图${p.aspect && p.aspect !== "original" ? " · 同裁剪" : ""}${p.zoomSubject ? " · 拉近构图" : ""}${hasAfter ? "" : " · 未精修"}`;
       canvas = `<div class="viewer-canvas">
         <div class="single-frame">
           <img src="${src}" alt="${isAfter ? "成片" : "原图"}" draggable="false" />
@@ -997,7 +1083,7 @@
           <div class="hud-metrics">
             ${batchChip}
             <span class="hud-chip hud-chip-name" title="${esc(p.name)}">${esc(truncate(p.name, 20))}</span>
-            <span class="hud-chip hud-chip-accent">${esc(preset.name)}${esc(variantLabel)}</span>
+            <span class="hud-chip hud-chip-accent">${esc(preset.name)}${esc(variantLabel)}${p.zoomSubject ? " · 拉近人物" : ""}</span>
             <span class="hud-chip hud-chip-timer">T+ <b id="procElapsed">${elapsed}s</b></span>
           </div>
         </div>
@@ -1040,6 +1126,66 @@
     });
     if (processing) hydrateHud();
     if (mode === "split") bindCompare();
+  }
+
+  /* Candidate output strip (multiple generated candidates per retouch run) */
+  function renderCandidates() {
+    const bar = $("#candidateBar");
+    if (!bar) return;
+    const p = getActivePhoto();
+    const candidates = p && Array.isArray(p.candidates) ? p.candidates : [];
+    if (!p || candidates.length <= 1) {
+      bar.hidden = true;
+      bar.innerHTML = "";
+      return;
+    }
+    const selected = Math.min(Math.max(Number(p.selectedCandidate) || 0, 0), candidates.length - 1);
+    const locked = state.batch.running || state.importBusy || p.status === "processing";
+    bar.hidden = false;
+    bar.innerHTML = `<div class="candidate-head">
+        <span class="candidate-title">${icon("layers")} 候选成片 <em>${candidates.length} 张 · 点选切换</em></span>
+        <span class="candidate-hint">当前显示候选 ${selected + 1}/${candidates.length}；选中的候选会同步到作品库与成片路径</span>
+      </div>
+      <div class="candidate-list" role="listbox" aria-label="候选成片">
+        ${candidates
+          .map((c, i) => {
+            const active = i === selected;
+            const dims = c.width && c.height ? `${c.width}×${c.height}` : "已生成";
+            return `<button type="button" class="candidate-card ${active ? "active" : ""}" data-candidate-index="${i}" role="option" aria-selected="${active ? "true" : "false"}" ${locked ? "disabled" : ""} title="切换到候选 ${i + 1}（${dims}）">
+              <span class="candidate-thumb">
+                ${c.thumb ? `<img src="${c.thumb}" alt="候选 ${i + 1}" draggable="false" />` : `<span class="candidate-placeholder">${icon("image")}</span>`}
+                <i class="candidate-num">${i + 1}</i>
+                ${active ? `<span class="candidate-check">${icon("check")}</span>` : ""}
+              </span>
+              <span class="candidate-meta"><strong>候选 ${i + 1}</strong><small>${dims}</small></span>
+            </button>`;
+          })
+          .join("")}
+      </div>`;
+    $$("[data-candidate-index]", bar).forEach((btn) => {
+      btn.addEventListener("click", () => chooseCandidate(Number(btn.dataset.candidateIndex)));
+    });
+  }
+
+  async function chooseCandidate(index) {
+    const p = getActivePhoto();
+    if (!p || state.batch.running || state.importBusy || p.status === "processing") return;
+    const candidates = Array.isArray(p.candidates) ? p.candidates : [];
+    if (!Number.isInteger(index) || index < 0 || index >= candidates.length) return;
+    if ((Number(p.selectedCandidate) || 0) === index) return;
+    try {
+      const updated = await invoke("select_candidate", { id: p.id, index });
+      const at = state.photos.findIndex((item) => item.id === updated.id);
+      if (at >= 0) state.photos[at] = updated;
+      cacheFromUpdated(updated);
+      state.compareMode = "after";
+      renderTopbar();
+      refreshStudio();
+      window.requestAnimationFrame(fitCompareFrame);
+      toast(`已切换到候选成片 ${index + 1}/${candidates.length}。`, "success", "候选已切换");
+    } catch (error) {
+      toast(normalizeError(error), "error", "切换候选失败");
+    }
   }
 
   function bindCompare() {
@@ -1140,6 +1286,7 @@
           if (state.activeId === id && state.nav === "studio") {
             renderStudioToolbar();
             renderViewer();
+            renderCandidates();
             renderQueue();
             renderInspector();
           }
@@ -1394,7 +1541,10 @@
     const aspects = ASPECTS.map((a) => `<button class="pill ${opt.aspect === a.id ? "active" : ""}" type="button" data-aspect="${a.id}" ${locked ? "disabled" : ""}>${a.label}</button>`).join("");
     const focusBtns = FOCUS_OPTIONS.map((f) => `<button type="button" data-focus="${f.id}" class="${opt.cropFocus === f.id ? "active" : ""}" ${locked ? "disabled" : ""}>${f.label}</button>`).join("");
     const syncChecked = state.syncAll ? "checked" : "";
+    const zoomOn = !!opt.zoomSubject;
+    const outputCount = clampOutputCount(opt.outputCount);
     const aspectHint = opt.aspect === "original" ? "保留原片构图" : "先裁切，再送修 · 同裁剪对比";
+    const logoProvider = providerFullName(activeProvider(state.settings));
 
     let actionHtml = "";
     if (locked) {
@@ -1459,10 +1609,29 @@
         <div class="field-label"><span>画幅比例</span><span class="hint">${aspectHint}</span></div>
         <div class="pill-row">${aspects}</div>
         ${
-          opt.aspect !== "original"
-            ? `<div class="focus-row"><span>裁切重心</span><div class="segmented mini">${focusBtns}</div></div>`
+          opt.aspect !== "original" || zoomOn
+            ? `<div class="focus-row"><span>裁切重心${zoomOn && opt.aspect === "original" ? "<em> · 拉近时生效</em>" : ""}</span><div class="segmented mini">${focusBtns}</div></div>`
             : ""
         }
+        <div class="subject-zoom-row ${zoomOn ? "on" : ""}">
+          <div class="sz-copy">
+            <strong>${icon("crop")} 拉近人物 · 放大主体</strong>
+            <small>${zoomOn ? "已开启：先按裁切重心裁到约 85%，人物放大约 18%，再按画幅送修" : "默认关闭；开启后四周裁掉约 15%，人物更近更大，仍保持同裁剪对比"}</small>
+          </div>
+          <label class="sync-toggle sz-switch" title="开启后先裁近人物再送修">
+            <input type="checkbox" id="zoomSubjectToggle" ${zoomOn ? "checked" : ""} ${locked ? "disabled" : ""} />
+            <span class="switch"></span><span>${zoomOn ? "已开启" : "关闭"}</span>
+          </label>
+        </div>
+        <div class="focus-row output-count-row">
+          <span>输出张数 <em>默认 2 张</em></span>
+          <div class="segmented mini output-count-seg" role="group" aria-label="输出张数">
+            ${Array.from({ length: MAX_OUTPUT_COUNT }, (_, i) => i + 1)
+              .map((n) => `<button type="button" data-output-count="${n}" class="${outputCount === n ? "active" : ""}" ${locked ? "disabled" : ""}>${n}</button>`)
+              .join("")}
+          </div>
+        </div>
+        <p class="count-hint">${icon("info")} 每张候选都会单独请求模型并计费；完成后在画面下方点选最满意的一张。</p>
         <div class="export-summary">
           <span>${icon("fileText")} ${esc(exportSummary())}</span>
           <button class="link-btn" id="openExportSettings2" type="button">修改</button>
@@ -1480,7 +1649,7 @@
       <div class="action-block">
         ${
           !configured && !locked
-            ? `<div class="config-warning">${icon("alert")}<p>还没有配置 New API，精修前需要先填写地址、密钥与模型。</p><button class="link-btn" id="configWarningBtn" type="button">去配置</button></div>`
+            ? `<div class="config-warning">${icon("alert")}<p>还没有配置${logoProvider}，精修前需要先填写服务地址、密钥与模型。</p><button class="link-btn" id="configWarningBtn" type="button">去配置</button></div>`
             : ""
         }
         ${actionHtml}
@@ -1523,11 +1692,28 @@
       if (state.syncAll && state.activeId) {
         const opt = pickOptions(getActivePhoto());
         for (const photo of state.photos) {
-          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus, highpVariant: opt.highpVariant });
+          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus, highpVariant: opt.highpVariant, zoomSubject: opt.zoomSubject, outputCount: opt.outputCount });
         }
         touchOptionSave(state.photos.map((p) => p.id), 160);
       }
       renderInspector();
+    });
+
+    $("#zoomSubjectToggle", inspector)?.addEventListener("change", (event) => {
+      if (isLocked()) {
+        event.target.checked = !!currentOptions().zoomSubject;
+        return;
+      }
+      const zoomSubject = !!event.target.checked;
+      if (zoomSubject !== !!currentOptions().zoomSubject) applyOptionPatch({ zoomSubject });
+    });
+
+    $$("[data-output-count]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        const outputCount = clampOutputCount(Number(btn.dataset.outputCount));
+        if (outputCount !== clampOutputCount(currentOptions().outputCount)) applyOptionPatch({ outputCount });
+      });
     });
 
     $$("[data-aspect]", inspector).forEach((btn) => {
@@ -1620,6 +1806,10 @@
         photo.aspect = inherit.aspect;
         photo.cropFocus = inherit.cropFocus;
         photo.highpVariant = inherit.highpVariant === "unlimited" ? "unlimited" : "cg";
+        photo.zoomSubject = !!inherit.zoomSubject;
+        photo.outputCount = clampOutputCount(inherit.outputCount);
+        photo.candidates = Array.isArray(photo.candidates) ? photo.candidates : [];
+        photo.selectedCandidate = 0;
         photo.status = photo.status || "pending";
         photo.error = photo.error || null;
       }
@@ -1757,7 +1947,7 @@
       return;
     }
     if (!isConfigured()) {
-      toast("请先配置 New API 地址、API Key 与模型。", "warning");
+      toast(`请先配置${providerFullName()}服务地址、API Key 与模型。`, "warning");
       openSettings("connection");
       return;
     }
@@ -1805,6 +1995,8 @@
         aspect: p.aspect || "original",
         cropFocus: p.cropFocus || "center",
         highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
+        zoomSubject: !!p.zoomSubject,
+        outputCount: clampOutputCount(p.outputCount),
         status: "processing",
         error: null,
       });
@@ -1833,6 +2025,8 @@
             aspect: p.aspect,
             cropFocus: p.cropFocus,
             highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
+            zoomSubject: !!p.zoomSubject,
+            outputCount: clampOutputCount(p.outputCount),
           },
         });
       } catch (error) {
@@ -1914,10 +2108,16 @@
     } else if (failed) {
       toast(`成功 ${succeeded} 张，失败 ${failed} 张。点击失败的缩略图可查看原因并重试。`, "warning", "部分照片未完成");
     } else if (targets.length > 1) {
-      toast(`共生成 ${succeeded} 张成片，已自动保存到成片目录。`, "success", "批量精修完成");
+      toast(`共完成 ${succeeded} 张照片，候选成片已自动保存到成片目录。`, "success", "批量精修完成");
     } else {
       const used = lastUpdated && lastUpdated.durationMs ? `用时 ${formatDuration(lastUpdated.durationMs)}，` : "";
-      toast(`${used}成片已保存至成片目录，可在画面中拖动中线对比。`, "success", "精修完成");
+      const candCount = lastUpdated && Array.isArray(lastUpdated.candidates) ? lastUpdated.candidates.length : 1;
+      const zoomNote = lastUpdated && lastUpdated.zoomSubject ? "已拉近人物；" : "";
+      if (candCount > 1) {
+        toast(`${used}${zoomNote}已生成 ${candCount} 张候选成片，默认选中候选 1，可在画面下方点选切换。`, "success", "精修完成");
+      } else {
+        toast(`${used}${zoomNote}成片已保存至成片目录，可在画面中拖动中线对比。`, "success", "精修完成");
+      }
     }
   }
 
@@ -1938,6 +2138,74 @@
     </label>`;
   }
 
+  function providerDefaults(provider) {
+    if (provider === "bailian") {
+      return { baseUrl: BAILIAN_DEFAULT_BASE_URL, model: BAILIAN_DEFAULT_MODEL, protocol: "auto" };
+    }
+    return { baseUrl: "", model: NEWAPI_DEFAULT_MODEL, protocol: "auto" };
+  }
+
+  function savedProviderFields(provider, settings = state.settings) {
+    const s = settings || {};
+    if (provider === "bailian") {
+      const d = providerDefaults("bailian");
+      return { baseUrl: s.bailianBaseUrl || d.baseUrl, model: s.bailianModel || d.model, protocol: "auto", hasKey: !!s.hasApiKeyBailian };
+    }
+    const d = providerDefaults("newapi");
+    return { baseUrl: s.baseUrl || d.baseUrl, model: s.model || d.model, protocol: s.protocol || "auto", hasKey: !!s.hasApiKeyNewapi };
+  }
+
+  function settingsHasSavedKey(provider = settingsProvider) {
+    return savedProviderFields(provider).hasKey;
+  }
+
+  function providerModels(provider) {
+    return provider === "bailian" ? state.bailianModels || [] : state.fetchedModels || [];
+  }
+
+  function quickModelsForProvider(provider, models) {
+    if (provider === "bailian") {
+      const list = Array.isArray(models) && models.length ? models : BAILIAN_MODELS;
+      return list.slice(0, 8);
+    }
+    return quickModelList(models);
+  }
+
+  function modelChipsHtml(provider, models) {
+    return quickModelsForProvider(provider, models)
+      .map((m) => `<button type="button" class="model-chip" data-model="${esc(m)}">${esc(m)}</button>`)
+      .join("");
+  }
+
+  function modelDatalistHtml(models) {
+    return (models || []).map((m) => `<option value="${esc(m)}"></option>`).join("");
+  }
+
+  function previewConnectionAddress(raw, provider = settingsProvider) {
+    return provider === "bailian" ? previewBailianEndpoint(raw) : previewApiRoot(raw);
+  }
+
+  function refreshModelSuggestions() {
+    const root = $("#modalRoot");
+    const datalist = $("#modelDatalist", root);
+    const quickBox = $("#modelQuick", root);
+    const models = providerModels(settingsProvider);
+    if (datalist) datalist.innerHTML = modelDatalistHtml(models);
+    if (quickBox) {
+      quickBox.innerHTML = modelChipsHtml(settingsProvider, models);
+      $$(".model-chip", quickBox).forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const field = $("#setModel", root);
+          if (field) {
+            field.value = chip.dataset.model || "";
+            field.focus();
+            markSettingsDirty();
+          }
+        });
+      });
+    }
+  }
+
   function openSettings(section = "connection") {
     if (state.batch.running) {
       toast("批量精修进行中，请等待完成或停止后再修改设置。", "warning");
@@ -1948,11 +2216,20 @@
     settingsClearKey = false;
     settingsDirty = false;
     settingsSaving = false;
+    settingsProvider = activeProvider(state.settings);
+    settingsProviderDrafts = {};
     const s = state.settings;
-    const models = state.fetchedModels;
-    const quick = quickModelList(models);
-    const datalist = models.map((m) => `<option value="${esc(m)}"></option>`).join("");
+    const isBailian = settingsProvider === "bailian";
+    const fields = savedProviderFields(settingsProvider, s);
+    const protocol = isBailian ? "auto" : fields.protocol || "auto";
     const edgeOptions = [1024, 1536, 2048].includes(Number(s.inputEdge)) ? [1024, 1536, 2048] : [1024, 1536, 2048, Number(s.inputEdge)];
+    const outputDirField = isAndroid()
+      ? `<input id="setOutputDir" class="input" type="text" spellcheck="false" autocomplete="off" value="${esc(s.outputDir || "")}" readonly />
+         <p class="field-hint">Android 版成片保存在应用专属目录（Android/data/com.songxwn.cosrelight/files/Pictures/CosRelight），可在「作品库」查看，或连接电脑后取出。</p>`
+      : `<div class="input-row">
+           <input id="setOutputDir" class="input" type="text" spellcheck="false" autocomplete="off" value="${esc(s.outputDir || "")}" />
+           <button class="btn btn-soft" id="pickOutputDirBtn" type="button">${icon("folder")} 选择目录</button>
+         </div>`;
 
     const modalRoot = $("#modalRoot");
     modalRoot.innerHTML = `<div class="modal-backdrop" id="settingsBackdrop">
@@ -1961,7 +2238,7 @@
           <div>
             <span class="eyebrow">PREFERENCES</span>
             <h2 id="settingsTitle">接入与导出设置</h2>
-            <p>支持 New API / One API / 任意 OpenAI 兼容图像网关。所有配置只保存在这台电脑，关闭窗口时自动保存修改。</p>
+            <p>支持 New API / One API 与阿里云百炼。所有配置只保存在本机，关闭窗口时自动保存修改。</p>
           </div>
           <button class="modal-close" id="settingsCloseBtn" type="button" title="关闭">${icon("x")}</button>
         </div>
@@ -1969,42 +2246,53 @@
           <div id="settingsError"></div>
 
           <section class="settings-section" id="settings-connection">
-            <div class="ss-head"><span class="ss-num">01</span><h3>New API 连接</h3><p>Base URL 填到域名即可，程序会自动补全 /v1。</p></div>
+            <div class="ss-head"><span class="ss-num">01</span><h3 id="connSectionTitle">连接设置</h3><p id="connSectionSub"></p></div>
             <div class="form-grid">
               <div class="field span-2">
-                <label for="setBaseUrl">Base URL <small>New API / One API 地址</small></label>
-                <input id="setBaseUrl" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://your-newapi.example.com" value="${esc(s.baseUrl || "")}" />
-                <p class="field-hint" id="apiRootPreview">实际请求地址：${s.apiRoot ? esc(s.apiRoot) : "尚未填写"}</p>
+                <label>修图平台 <small>选择图像模型的来源</small></label>
+                <div class="segmented provider-seg" id="providerSeg" role="group" aria-label="修图平台">
+                  <button type="button" data-provider="newapi" class="${isBailian ? "" : "active"}">New API / One API</button>
+                  <button type="button" data-provider="bailian" class="${isBailian ? "active" : ""}">阿里云百炼</button>
+                </div>
+                <p class="field-hint" id="providerHint"></p>
               </div>
               <div class="field span-2">
-                <label for="setApiKey">API Key <small id="keyStateHint" class="key-state ${s.hasApiKey ? "saved" : "missing"}">${s.hasApiKey ? "● 已保存 · 留空保持不变" : "● 未保存 · 必填"}</small></label>
+                <label for="setBaseUrl" id="baseUrlLabel">Base URL <small id="baseUrlHint"></small></label>
+                <input id="setBaseUrl" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://your-newapi.example.com" value="${esc(fields.baseUrl || "")}" />
+                <p class="field-hint" id="apiRootPreview"></p>
+              </div>
+              <div class="field span-2">
+                <label for="setApiKey">API Key <small id="keyStateHint" class="key-state missing">● 未保存 · 必填</small></label>
                 <div class="input-wrap">
-                  <input id="setApiKey" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="${s.hasApiKey ? "已安全保存，留空不修改" : "sk-..."}" />
+                  <input id="setApiKey" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="sk-..." />
                   <button class="input-icon-btn" id="toggleKeyBtn" type="button" title="显示 / 隐藏 Key">${icon("eye")}</button>
                 </div>
-                <p class="field-hint" id="keyHelpText">${s.hasApiKey ? "已保存在 Windows 凭据管理器；出于安全不回显，留空不会覆盖。" : "尚未保存 API Key；填写后会保存到 Windows 凭据管理器。"}</p>
-                ${s.hasApiKey ? `<p class="field-hint" style="margin-top:-2px"><button type="button" class="link-btn" id="clearKeyBtn">清除已保存的 Key</button></p>` : ""}
+                <p class="field-hint" id="keyHelpText"></p>
+                <p class="field-hint" style="margin-top:-2px" id="clearKeyRow"><button type="button" class="link-btn" id="clearKeyBtn" hidden>清除已保存的 Key</button></p>
               </div>
               <div class="field span-2">
-                <label for="setModel">修图模型 <small><button type="button" class="link-btn" id="fetchModelsBtn">${icon("refresh")} 拉取令牌下的模型</button></small></label>
-                <input id="setModel" class="input" type="text" list="modelDatalist" spellcheck="false" autocomplete="off" placeholder="gpt-image-1" value="${esc(s.model || "")}" />
-                <datalist id="modelDatalist">${datalist}</datalist>
-                <div class="model-quick" id="modelQuick">${quick.map((m) => `<button type="button" class="model-chip" data-model="${esc(m)}">${esc(m)}</button>`).join("")}</div>
-                <p class="field-hint" id="modelHint">点「拉取」可读取当前令牌可用的模型；以上为常见图像模型快捷项。</p>
+                <label for="setModel">修图模型 <small><button type="button" class="link-btn" id="fetchModelsBtn">${icon("refresh")} <span id="fetchModelsLabel">拉取令牌下的模型</span></button></small></label>
+                <input id="setModel" class="input" type="text" list="modelDatalist" spellcheck="false" autocomplete="off" placeholder="gpt-image-1" value="${esc(fields.model || "")}" />
+                <datalist id="modelDatalist"></datalist>
+                <div class="model-quick" id="modelQuick"></div>
+                <p class="field-hint" id="modelHint"></p>
               </div>
-              <div class="field span-2">
+              <div class="field span-2" id="protocolField">
                 <label>接口协议 <small>New API 的 Images 与 Chat 两条图像链路</small></label>
                 <div class="protocol-grid">
-                  ${protocolOptionHtml("auto", "自动推荐", "按模型名选择，失败时回退一次", "推荐", s.protocol || "auto")}
-                  ${protocolOptionHtml("images", "Images API", "/v1/images/edits · multipart", "", s.protocol || "auto")}
-                  ${protocolOptionHtml("chat", "Chat 兼容", "/v1/chat/completions", "", s.protocol || "auto")}
+                  ${protocolOptionHtml("auto", "自动推荐", "按模型名选择，失败时回退一次", "推荐", protocol)}
+                  ${protocolOptionHtml("images", "Images API", "/v1/images/edits · multipart", "", protocol)}
+                  ${protocolOptionHtml("chat", "Chat 兼容", "/v1/chat/completions", "", protocol)}
                 </div>
-                <p class="protocol-help" id="protocolHelp">${PROTOCOL_HELP[s.protocol || "auto"] || PROTOCOL_HELP.auto}</p>
+                <p class="protocol-help" id="protocolHelp">${PROTOCOL_HELP[protocol] || PROTOCOL_HELP.auto}</p>
+              </div>
+              <div class="field span-2" id="bailianInfo" hidden>
+                <div class="data-note">${icon("sparkles")}<span>百炼使用 DashScope 原生多模态生成接口（<span class="guide-code">/api/v1/services/aigc/multimodal-generation/generation</span>），一次请求可直接生成多张候选图。推荐 <strong>qwen-image-3.0-pro</strong>、<strong>qwen-image-2.0-pro</strong> 等支持图像编辑与多图输出的模型；API Key 需来自同一地域的百炼业务空间。</span></div>
               </div>
             </div>
             <div class="form-actions-row">
               <button class="btn btn-soft" id="testConnBtn" type="button">${icon("zap")} 测试连接</button>
-              <span class="field-hint">测试只读取 /v1/models，不会消耗生图额度。</span>
+              <span class="field-hint" id="testHint"></span>
             </div>
             <div id="testResult"></div>
           </section>
@@ -2014,10 +2302,7 @@
             <div class="form-grid">
               <div class="field span-2">
                 <label for="setOutputDir">成片保存目录</label>
-                <div class="input-row">
-                  <input id="setOutputDir" class="input" type="text" spellcheck="false" autocomplete="off" value="${esc(s.outputDir || "")}" />
-                  <button class="btn btn-soft" id="pickOutputDirBtn" type="button">${icon("folder")} 选择目录</button>
-                </div>
+                ${outputDirField}
               </div>
               <div class="field">
                 <label>导出格式</label>
@@ -2050,13 +2335,13 @@
                     ${edgeOptions.map((v) => `<option value="${v}" ${Number(s.inputEdge) === v ? "selected" : ""}>${v === 1024 ? "1024 px · 更快更省" : v === 1536 ? "1536 px · 推荐" : v === 2048 ? "2048 px · 更精细" : `${v} px`}</option>`).join("")}
                   </select>
                 </div>
-                <p class="field-hint">原片（含 RAW 显影结果）会先处理方向并按此长边等比压缩后上传。</p>
+                <p class="field-hint">原片（含 RAW 显影结果）会先处理方向并按此长边等比压缩后上传；百炼要求图片不超过 10 MB，超出时会自动再压缩。</p>
               </div>
             </div>
           </section>
 
           <section class="settings-section" id="settings-advanced">
-            <div class="ss-head"><span class="ss-num">03</span><h3>高级与隐私</h3><p>网络较慢或使用重模型时，调高超时。</p></div>
+            <div class="ss-head"><span class="ss-num">03</span><h3>高级与隐私</h3><p>网络较慢或使用重模型时，调高超时；多候选成片与拉近人物在「成片设置」里选择。</p></div>
             <div class="form-grid">
               <div class="field">
                 <label for="setTimeout">单张请求超时（秒） <small>30 – 900</small></label>
@@ -2064,13 +2349,13 @@
               </div>
               <div class="field">
                 <span class="field-label-static">本地数据</span>
-                <div class="data-note">${icon("shield")}<span>队列、提示词与工作副本只保存在本机应用数据目录；照片仅发送到你配置的 New API 服务。</span></div>
+                <div class="data-note">${icon("shield")}<span>队列、提示词与工作副本只保存在本机应用数据目录；照片仅发送到你配置的平台服务（New API 或阿里云百炼）。</span></div>
               </div>
             </div>
           </section>
         </div>
         <div class="modal-foot">
-          <span class="foot-note" id="settingsFootNote">${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件 · 关闭时自动保存修改</span>
+          <span class="foot-note" id="settingsFootNote"></span>
           <div class="foot-actions">
             <button class="btn btn-text" id="discardSettingsBtn" type="button" hidden>放弃更改</button>
             <button class="btn btn-ghost" id="settingsCancelBtn" type="button" title="有修改时会先自动保存">关闭</button>
@@ -2081,6 +2366,8 @@
     </div>`;
     modalKind = "settings";
     bindSettingsModal();
+    applyProviderUi(false);
+    updateSettingsDirtyUi();
 
     window.requestAnimationFrame(() => {
       const body = $("#settingsBody");
@@ -2093,6 +2380,71 @@
     });
   }
 
+  function applyProviderUi(resetTest = true) {
+    const root = $("#modalRoot");
+    const provider = settingsProvider;
+    const isBailian = provider === "bailian";
+    $$("[data-provider]", root).forEach((btn) => btn.classList.toggle("active", btn.dataset.provider === provider));
+    const title = $("#connSectionTitle", root);
+    const sub = $("#connSectionSub", root);
+    if (title) title.textContent = isBailian ? "阿里云百炼连接" : "New API 连接";
+    if (sub) sub.textContent = isBailian
+      ? "填写百炼服务地址即可，程序会自动补全 /api/v1/services/aigc/multimodal-generation/generation。"
+      : "Base URL 填到域名即可，程序会自动补全 /v1。";
+    const providerHint = $("#providerHint", root);
+    if (providerHint) {
+      providerHint.textContent = isBailian
+        ? "阿里云百炼（Model Studio）：使用百炼 API Key 调用千问图像模型，支持一次生成多张候选成片；默认模型 qwen-image-3.0-pro。"
+        : "New API / One API / 任意 OpenAI 兼容图像网关：可使用 Images 或 Chat 协议，模型名由你的网关与令牌决定。";
+    }
+    const baseLabel = $("#baseUrlLabel", root);
+    const baseHint = $("#baseUrlHint", root);
+    const baseInput = $("#setBaseUrl", root);
+    if (baseLabel) baseLabel.firstChild.textContent = isBailian ? "服务地址 " : "Base URL ";
+    if (baseHint) baseHint.textContent = isBailian ? "百炼地域地址或业务空间专属域名" : "New API / One API 地址";
+    if (baseInput) {
+      baseInput.placeholder = isBailian
+        ? "https://dashscope.aliyuncs.com 或 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com"
+        : "https://your-newapi.example.com";
+    }
+    const preview = $("#apiRootPreview", root);
+    if (preview) {
+      const address = previewConnectionAddress(baseInput ? baseInput.value : "", provider);
+      preview.textContent = `实际${isBailian ? "调用" : "请求"}地址：${address || "尚未填写"}`;
+    }
+    const keyHelp = $("#keyHelpText", root);
+    if (keyHelp) keyHelp.dataset.store = keyStorageLabel();
+    const protocolField = $("#protocolField", root);
+    if (protocolField) protocolField.hidden = isBailian;
+    const bailianInfo = $("#bailianInfo", root);
+    if (bailianInfo) bailianInfo.hidden = !isBailian;
+    const fetchLabel = $("#fetchModelsLabel", root);
+    if (fetchLabel) fetchLabel.textContent = isBailian ? "加载百炼图像模型" : "拉取令牌下的模型";
+    const testHint = $("#testHint", root);
+    if (testHint) {
+      testHint.textContent = isBailian
+        ? "测试只读取百炼模型列表或兼容模式 /models 验证鉴权，不会生成图片或消耗生图额度。"
+        : "测试只读取 /v1/models，不会消耗生图额度。";
+    }
+    const modelInput = $("#setModel", root);
+    if (modelInput) modelInput.placeholder = isBailian ? BAILIAN_DEFAULT_MODEL : NEWAPI_DEFAULT_MODEL;
+    const modelHint = $("#modelHint", root);
+    if (modelHint) {
+      const models = providerModels(provider);
+      modelHint.textContent = isBailian
+        ? "内置 qwen-image 3.0 / 2.1 / 2.0 系列快捷项；点「加载百炼图像模型」可合并在线图像模型，也可直接输入模型名。"
+        : models.length
+          ? `已从令牌拉取 ${models.length} 个模型；点「拉取令牌下的模型」可重新获取，也可直接输入。`
+          : "点「拉取」可读取当前令牌可用的模型；以上为常见图像模型快捷项。";
+    }
+    refreshModelSuggestions();
+    updateSettingsKeyUi();
+    if (resetTest) {
+      const result = $("#testResult", root);
+      if (result) result.innerHTML = "";
+    }
+  }
+
   function updateSettingsKeyUi() {
     const root = $("#modalRoot");
     const keyInput = $("#setApiKey", root);
@@ -2100,44 +2452,56 @@
     const help = $("#keyHelpText", root);
     const clearBtn = $("#clearKeyBtn", root);
     if (!keyInput || !hint) return;
-    const saved = !!(state.settings && state.settings.hasApiKey);
+    const provider = settingsProvider;
+    const saved = settingsHasSavedKey(provider);
+    const storeLabel = keyStorageLabel();
     const typed = !!keyInput.value.trim();
     if (settingsClearKey && typed) {
       hint.textContent = "● 将替换为新 Key";
       hint.className = "key-state pending";
-      if (help) help.textContent = "保存后先清除旧 Key，再写入这里输入的新 Key。";
+      if (help) help.textContent = `保存后会先清除${saved ? "旧 Key" : "当前 Key"}，再写入这里输入的新 Key（保存在${storeLabel}）。`;
       keyInput.placeholder = "输入新 Key 后将替换旧 Key";
     } else if (settingsClearKey) {
       hint.textContent = "● 保存后将清除已保存的 Key";
       hint.className = "key-state missing";
-      if (help) help.textContent = "关闭或保存后会清除 Windows 凭据管理器中的旧 Key；也可直接输入新 Key 替换。";
+      if (help) {
+        help.textContent = saved
+          ? `关闭或保存后会清除${storeLabel}中的旧 Key；也可直接输入新 Key 替换。`
+          : `当前平台没有已保存的 Key；可直接输入新 Key。`;
+      }
       keyInput.placeholder = "保存后将清除旧 Key，可在此输入新 Key";
     } else if (typed) {
-      hint.textContent = "● 将保存新 Key";
+      hint.textContent = saved ? "● 将替换为新 Key" : "● 将保存新 Key";
       hint.className = "key-state pending";
-      if (help) help.textContent = "保存后写入 Windows 凭据管理器，并替换旧 Key。";
+      if (help) help.textContent = `保存后写入${storeLabel}${saved ? "，并替换旧 Key" : ""}。`;
       keyInput.placeholder = "sk-...";
     } else if (saved) {
       hint.textContent = "● 已保存 · 留空保持不变";
       hint.className = "key-state saved";
-      if (help) help.textContent = "已保存在 Windows 凭据管理器；出于安全不回显，留空不会覆盖。";
+      if (help) help.textContent = `已保存在${storeLabel}；出于安全不回显，留空不会覆盖。`;
       keyInput.placeholder = "已安全保存，留空不修改";
     } else {
       hint.textContent = "● 未保存 · 必填";
       hint.className = "key-state missing";
-      if (help) help.textContent = "尚未保存 API Key；填写后会保存到 Windows 凭据管理器。";
+      if (help) help.textContent = `尚未保存${provider === "bailian" ? "百炼 " : ""}API Key；填写后会保存到${storeLabel}。`;
       keyInput.placeholder = "sk-...";
     }
-    if (clearBtn) clearBtn.textContent = settingsClearKey ? "取消清除" : "清除已保存的 Key";
+    if (clearBtn) {
+      clearBtn.hidden = !saved && !settingsClearKey;
+      clearBtn.textContent = settingsClearKey ? "取消清除" : "清除已保存的 Key";
+    }
   }
 
   function updateSettingsDirtyUi() {
     const note = $("#settingsFootNote");
     if (note) {
       note.classList.toggle("dirty", settingsDirty);
+      const cleanText = isAndroid()
+        ? `${icon("lock")} API Key 仅保存在应用私有配置，不写入日志 · 关闭时自动保存修改`
+        : `${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件 · 关闭时自动保存修改`;
       note.innerHTML = settingsDirty
         ? `${icon("info")} 有未保存的更改 · 关闭窗口时会自动保存`
-        : `${icon("lock")} API Key 存入 Windows 凭据管理器，不写入项目文件 · 关闭时自动保存修改`;
+        : cleanText;
     }
     const discard = $("#discardSettingsBtn");
     if (discard) discard.hidden = !settingsDirty;
@@ -2157,9 +2521,45 @@
       closeModal();
       return;
     }
-    // Saving on close means a configured gateway is never lost just because
+    // Saving on close means a configured provider is never lost just because
     // the window was dismissed with X, Esc, backdrop or the "关闭" button.
     await handleSaveSettings();
+  }
+
+  function switchSettingsProvider(nextProvider) {
+    const next = nextProvider === "bailian" ? "bailian" : "newapi";
+    if (next === settingsProvider) return;
+    const root = $("#modalRoot");
+    settingsProviderDrafts[settingsProvider] = {
+      baseUrl: ($("#setBaseUrl", root)?.value || "").trim(),
+      model: ($("#setModel", root)?.value || "").trim(),
+      protocol: document.querySelector('input[name="setProtocol"]:checked')?.value || "auto",
+      apiKey: $("#setApiKey", root)?.value || "",
+      clearKey: settingsClearKey,
+    };
+    const saved = savedProviderFields(next);
+    const draft = settingsProviderDrafts[next];
+    settingsProvider = next;
+    settingsClearKey = draft ? !!draft.clearKey : false;
+    const baseInput = $("#setBaseUrl", root);
+    const modelInput = $("#setModel", root);
+    const keyInput = $("#setApiKey", root);
+    if (baseInput) baseInput.value = draft ? draft.baseUrl : saved.baseUrl;
+    if (modelInput) modelInput.value = draft ? draft.model : saved.model;
+    if (keyInput) {
+      keyInput.value = draft ? draft.apiKey || "" : "";
+      keyInput.type = "password";
+    }
+    const toggle = $("#toggleKeyBtn", root);
+    if (toggle) toggle.innerHTML = icon("eye");
+    const protocol = (draft ? draft.protocol : saved.protocol) || "auto";
+    $$('input[name="setProtocol"]', root).forEach((radio) => {
+      radio.checked = radio.value === protocol;
+    });
+    const protocolHelp = $("#protocolHelp", root);
+    if (protocolHelp) protocolHelp.textContent = PROTOCOL_HELP[protocol] || PROTOCOL_HELP.auto;
+    applyProviderUi(true);
+    markSettingsDirty();
   }
 
   function bindSettingsModal() {
@@ -2194,9 +2594,16 @@
       }
     });
 
+    $$("[data-provider]", root).forEach((btn) => {
+      btn.addEventListener("click", () => switchSettingsProvider(btn.dataset.provider));
+    });
+
     baseInput?.addEventListener("input", () => {
       const preview = $("#apiRootPreview", root);
-      if (preview) preview.textContent = `实际请求地址：${previewApiRoot(baseInput.value) || "尚未填写"}`;
+      if (preview) {
+        const address = previewConnectionAddress(baseInput.value, settingsProvider);
+        preview.textContent = `实际${settingsProvider === "bailian" ? "调用" : "请求"}地址：${address || "尚未填写"}`;
+      }
     });
 
     apiKeyInput?.addEventListener("input", updateSettingsKeyUi);
@@ -2220,20 +2627,6 @@
       });
     });
 
-    const bindModelChips = () => {
-      $$(".model-chip", root).forEach((chip) => {
-        chip.addEventListener("click", () => {
-          const input = $("#setModel", root);
-          if (input) {
-            input.value = chip.dataset.model || "";
-            input.focus();
-            markSettingsDirty();
-          }
-        });
-      });
-    };
-    bindModelChips();
-
     $("#fetchModelsBtn", root)?.addEventListener("click", handleFetchModels);
     $("#testConnBtn", root)?.addEventListener("click", handleTestConnection);
 
@@ -2241,7 +2634,8 @@
       try {
         const dir = await invoke("pick_output_dir");
         if (dir) {
-          $("#setOutputDir", root).value = dir;
+          const input = $("#setOutputDir", root);
+          if (input) input.value = dir;
           markSettingsDirty();
         }
       } catch (error) {
@@ -2265,14 +2659,13 @@
     });
 
     $("#settingsSaveBtn", root)?.addEventListener("click", handleSaveSettings);
-    updateSettingsKeyUi();
-    updateSettingsDirtyUi();
   }
 
   function readSettingsForm() {
     const protocol = document.querySelector('input[name="setProtocol"]:checked')?.value || "auto";
     const format = document.querySelector("#formatSeg button.active")?.dataset.format || "jpg";
     return {
+      provider: settingsProvider,
       baseUrl: ($("#setBaseUrl")?.value || "").trim(),
       apiKey: ($("#setApiKey")?.value || "").trim(),
       model: ($("#setModel")?.value || "").trim(),
@@ -2285,6 +2678,24 @@
       requestTimeoutSecs: Number($("#setTimeout")?.value) || 300,
       clearApiKey: settingsClearKey,
     };
+  }
+
+  function connectionBaseError(input) {
+    const isBailian = input.provider === "bailian";
+    if (!input.baseUrl) {
+      return isBailian
+        ? "请填写阿里云百炼服务地址，例如 https://dashscope.aliyuncs.com 或业务空间专属域名。"
+        : "请填写 New API Base URL，例如 https://your-newapi.example.com。";
+    }
+    const address = previewConnectionAddress(input.baseUrl, input.provider);
+    if (!address || !/^https?:\/\/[^/\s]+/i.test(address)) {
+      return "服务地址不是有效地址，请检查是否漏写域名。";
+    }
+    return "";
+  }
+
+  function connectionKeyMissing(input) {
+    return !settingsHasSavedKey(input.provider) && !input.clearApiKey && !input.apiKey;
   }
 
   function showSettingsError(message, focusId) {
@@ -2337,8 +2748,9 @@
     setButtonLoading(btn, true, "连接测试中…");
     try {
       const input = readSettingsForm();
-      if (!input.baseUrl) throw "请先填写 New API Base URL。";
-      if (!state.settings.hasApiKey && !settingsClearKey && !input.apiKey) throw "请先填写 API Key。";
+      const baseError = connectionBaseError(input);
+      if (baseError) throw baseError;
+      if (connectionKeyMissing(input)) throw input.provider === "bailian" ? "请先填写百炼 API Key。" : "请先填写 API Key。";
       const result = await invoke("test_connection", { input });
       renderTestResult(result);
     } catch (error) {
@@ -2353,37 +2765,34 @@
     setButtonLoading(btn, true, "拉取中…");
     try {
       const input = readSettingsForm();
-      if (!input.baseUrl) throw "请先填写 New API Base URL。";
-      if (!state.settings.hasApiKey && !settingsClearKey && !input.apiKey) throw "请先填写 API Key。";
+      const baseError = connectionBaseError(input);
+      if (baseError) throw baseError;
+      if (connectionKeyMissing(input)) throw input.provider === "bailian" ? "请先填写百炼 API Key。" : "请先填写 API Key。";
+      const isBailian = input.provider === "bailian";
       const models = await invoke("list_models", { input });
       const list = Array.isArray(models) ? models : [];
-      state.fetchedModels = list;
-      storageSet("cosrelight.models", JSON.stringify(list));
-      const datalist = $("#modelDatalist");
-      if (datalist) datalist.innerHTML = list.map((m) => `<option value="${esc(m)}"></option>`).join("");
-      const quickBox = $("#modelQuick");
-      if (quickBox) {
-        quickBox.innerHTML = quickModelList(list)
-          .map((m) => `<button type="button" class="model-chip" data-model="${esc(m)}">${esc(m)}</button>`)
-          .join("");
-        $$(".model-chip", quickBox).forEach((chip) => {
-          chip.addEventListener("click", () => {
-            const field = $("#setModel");
-            if (field) {
-              field.value = chip.dataset.model || "";
-              field.focus();
-              markSettingsDirty();
-            }
-          });
-        });
+      if (isBailian) {
+        state.bailianModels = list;
+      } else {
+        state.fetchedModels = list;
+        storageSet("cosrelight.models", JSON.stringify(list));
       }
+      refreshModelSuggestions();
       const hint = $("#modelHint");
-      if (hint) hint.textContent = list.length ? `已从令牌拉取 ${list.length} 个模型；点击推荐项或直接输入筛选。` : "令牌下没有返回可用模型，请检查 New API 令牌的模型权限。";
+      if (hint) {
+        hint.textContent = isBailian
+          ? list.length
+            ? `已加载 ${list.length} 个百炼图像模型；点击推荐项或直接输入筛选。`
+            : "百炼没有返回图像模型；可直接使用上方内置的 qwen-image 快捷项。"
+          : list.length
+            ? `已从令牌拉取 ${list.length} 个模型；点击推荐项或直接输入筛选。`
+            : "令牌下没有返回可用模型，请检查 New API 令牌的模型权限。";
+      }
       if (list.length) {
-        toast(`已拉取 ${list.length} 个可用模型`, "success", "模型列表已更新");
+        toast(`已获取 ${list.length} 个${isBailian ? "百炼图像" : "可用"}模型`, "success", "模型列表已更新");
         renderTestResult({ ok: true, latencyMs: 0, modelCount: list.length, matchedModel: true, message: `已获取 ${list.length} 个模型，可从推荐项中选择。` });
       } else {
-        renderTestResult({ ok: true, latencyMs: 0, modelCount: 0, matchedModel: false, message: "连接成功，但令牌下没有返回可用模型，请检查模型权限。" });
+        renderTestResult({ ok: true, latencyMs: 0, modelCount: 0, matchedModel: false, message: isBailian ? "已加载内置百炼图像模型，可直接选择。" : "连接成功，但令牌下没有返回可用模型，请检查模型权限。" });
       }
     } catch (error) {
       renderTestResult({ ok: false, message: normalizeError(error) });
@@ -2395,17 +2804,14 @@
   async function handleSaveSettings() {
     if (settingsSaving) return;
     const input = readSettingsForm();
-    if (!input.baseUrl) {
-      showSettingsError("请填写 New API Base URL，例如 https://your-newapi.example.com。", "setBaseUrl");
+    const baseError = connectionBaseError(input);
+    if (baseError) {
+      showSettingsError(baseError, "setBaseUrl");
       return;
     }
-    const root = previewApiRoot(input.baseUrl);
-    if (!root || !/^https?:\/\/[^/\s]+/i.test(root)) {
-      showSettingsError("Base URL 不是有效地址，请检查是否漏写域名。", "setBaseUrl");
-      return;
-    }
+    const isBailian = input.provider === "bailian";
     if (!input.model) {
-      showSettingsError("请填写或选择修图模型名，例如 gpt-image-1。", "setModel");
+      showSettingsError(isBailian ? "请填写或选择百炼模型名，例如 qwen-image-3.0-pro。" : "请填写或选择修图模型名，例如 gpt-image-1。", "setModel");
       return;
     }
     if (!input.outputDir) {
@@ -2413,8 +2819,11 @@
       return;
     }
     // Clearing the saved key on its own is allowed. A typed key replaces it.
-    if (!state.settings.hasApiKey && !input.apiKey && !settingsClearKey) {
-      showSettingsError("请填写 API Key（sk-...），它会被保存到 Windows 凭据管理器。", "setApiKey");
+    if (connectionKeyMissing(input)) {
+      showSettingsError(
+        isBailian ? `请填写百炼 API Key（sk-...），它会被保存到${keyStorageLabel()}。` : `请填写 API Key（sk-...），它会被保存到${keyStorageLabel()}。`,
+        "setApiKey"
+      );
       return;
     }
     settingsSaving = true;
@@ -2551,7 +2960,7 @@
       ["users", "手与接触", "手指数量、握点、遮挡顺序、脚部接地与投影不被重画。"],
       ["palette", "妆发与角色标记", "美瞳、发色分区、发际线、角色纹样与配饰保持原样。"],
       ["star", "服装与道具", "剪裁、纹饰、材质反光、可读文字与道具结构与原片一致。"],
-      ["crop", "画幅与构图", "先按选定比例裁切再送修；重心可选居中 / 偏上 / 偏下，并用同裁剪对比。"],
+      ["crop", "画幅与构图", "先按选定比例裁切再送修；重心可选居中 / 偏上 / 偏下，开启「拉近人物」时再按重心裁到约 85% 以放大主体，并用同裁剪对比。"],
       ["lightbulb", "真实质感", "保留毛孔、妆粉、发丝与材质差异，拒绝塑料磨皮、过锐与 HDR 光晕。"],
     ]
       .map(([ic, title, text]) => `<div class="guide-rule"><strong>${icon(ic)}${title}</strong><p>${text}</p></div>`)
@@ -2562,20 +2971,20 @@
         <div>
           <span class="eyebrow">FIELD GUIDE · 使用指南</span>
           <h1>像修图师一样审片，<br /><em>像流水线一样交付。</em></h1>
-          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了桌面工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责相机 RAW 显影、原片方向、裁切、上传、导出与历史记录。</p>
+          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了修图工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；可开启「拉近人物 · 放大主体」并一次生成多张候选成片；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责相机 RAW 显影、原片方向、裁切、上传、导出与历史记录，支持 Windows 与 Android ARM64。</p>
         </div>
         <div class="guide-stats">
           <div class="guide-stat"><strong>4</strong><span>套精修方案</span></div>
           <div class="guide-stat"><strong>2</strong><span>种高P方向</span></div>
-          <div class="guide-stat"><strong>2</strong><span>种图像协议</span></div>
+          <div class="guide-stat"><strong>2</strong><span>个接入平台</span></div>
         </div>
       </section>
 
       <section class="guide-steps">
         <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入 JPG / PNG / WebP / TIFF 或相机 RAW（CR2 / CR3 / NEF / ARW / RAF / ORF / RW2 / DNG 等）。RAW 会先在本地显影为 sRGB 预览，再统一按方向摆正、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
-        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定边界</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。「同步全部」可把同一套方案铺到整条队列。</p></div>
-        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 调用外部图像模型，Images 与 Chat 双协议自动回退。右上角「日志」实时显示提示词、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
-        <div class="guide-step"><span class="n">STEP 04</span><h3>对照与交付</h3><p>拖动中线对比同裁剪的原图与成片，重点看眼型、嘴角、手指与道具连接；成片自动写入目录，保留版本记录。</p></div>
+        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定构图与张数</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。在「成片设置」点击「拉近人物 · 放大主体」可先裁近人物再送修；输出张数可选 1–6 张，默认 2 张候选。「同步全部」可把同一套选项铺到整条队列。</p></div>
+        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 或阿里云百炼调用外部图像模型：New API 支持 Images 与 Chat 双协议自动回退；百炼使用千问图像多模态生成接口，一次可返回多张候选。右上角「日志」实时显示提示词、候选、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
+        <div class="guide-step"><span class="n">STEP 04</span><h3>点选候选，对照交付</h3><p>默认生成 2 张候选成片，在画面下方的候选条点选最满意的一张，再拖动中线对比同裁剪的原图与成片；重点看眼型、嘴角、手指与道具连接。选中的候选会同步到作品库与成片路径，并保留版本记录。</p></div>
       </section>
 
       <section class="guide-card guide-highp-card">
@@ -2592,14 +3001,15 @@
           <div class="guide-preset-list">${presetRows}</div>
         </div>
         <div class="guide-card">
-          <h2>接入 New API：三步</h2>
+          <h2>接入 New API 或阿里云百炼：三步</h2>
           <ol class="guide-list">
-            <li><span class="li-num">1</span><span>在 New API 控制台创建令牌，确认令牌拥有你要使用的图像模型权限。</span></li>
-            <li><span class="li-num">2</span><span>打开右上角「设置」，填写 Base URL（例如 <span class="guide-code">https://你的-New-API-域名</span>）与 API Key，先点「测试连接」。主界面不会显示你的 API 地址。</span></li>
-            <li><span class="li-num">3</span><span>点「拉取令牌下的模型」选择模型，协议保持「自动推荐」即可；点「保存设置」、按回车或直接关闭设置窗口都会自动保存。已保存的 API Key 不会回显，留空表示保持不变。</span></li>
+            <li><span class="li-num">1</span><span><strong>New API：</strong>在控制台创建令牌并确认拥有图像模型权限；<strong>阿里云百炼：</strong>在百炼控制台获取同一地域、同一业务空间的 API Key（北京与新加坡的 Key 和地址不可混用）。</span></li>
+            <li><span class="li-num">2</span><span>打开右上角「设置」，先选择平台：New API 填写 Base URL（例如 <span class="guide-code">https://你的-New-API-域名</span>）；百炼填写 <span class="guide-code">https://dashscope.aliyuncs.com</span> 或业务空间专属域名 <span class="guide-code">https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com</span>。填写 API Key 后先点「测试连接」，主界面只显示平台已配置 / 未配置，不显示地址。</span></li>
+            <li><span class="li-num">3</span><span>New API 点「拉取令牌下的模型」选择模型，协议保持「自动推荐」；百炼点「加载百炼图像模型」或直接从 qwen-image-3.0-pro / qwen-image-2.0-pro 等快捷项选择。点「保存设置」、按回车或直接关闭设置窗口都会自动保存。已保存的 API Key 不会回显，留空表示保持不变。</span></li>
           </ol>
           <div class="guide-protocol">
-            <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回。</span></div>
+            <div class="protocol-line"><b>百炼 · 多模态生成</b><span><span class="guide-code">POST /api/v1/services/aigc/multimodal-generation/generation</span>：data URL 上传 JPG（≤10 MB），提示词为精简中文版，<span class="guide-code">parameters.n</span> 一次请求最多 6 张候选；返回的临时图片 URL 会立即下载保存。</span></div>
+            <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回；多候选时逐张候选请求。</span></div>
             <div class="protocol-line"><b>Chat 兼容</b><span><span class="guide-code">POST /v1/chat/completions</span>：图片以 data URL 放进 messages；解析 <span class="guide-code">message.images</span>、content 数组与 Markdown 图片。</span></div>
             <div class="protocol-line"><b>自动回退</b><span>只在 404 / 405 / 400 / 422 等端点或协议不匹配时切换另一协议；401 / 403 / 429 / 5xx 不会重复发起可能计费的请求。</span></div>
           </div>
@@ -2615,9 +3025,9 @@
       <section class="guide-grid">
         <div class="guide-card">
           <h2>隐私、日志与边界</h2>
-          <p>队列、提示词、工作副本、预览与模型交互日志保存在本机应用数据目录；API Key 存入 Windows 凭据管理器。主界面只显示「New API 已配置 / 未配置」，不展示你的 API 地址；日志和错误提示中的 URL 与密钥会自动隐藏。</p>
-          <p>右上角「日志」实时显示每次测试连接与精修的提示词摘要、请求端点路径、协议、重试、回退、响应耗时与保存结果，可按「当前照片」筛选、复制或清空，并写入本机 <span class="guide-code">interaction.log.jsonl</span>。</p>
-          <p>只有开始精修时，照片才会发送到你在设置中配置的 New API 服务；费用由你的令牌与上游渠道结算。不同模型对五官、手部与服装的保真度不同，交付前请放大复核。</p>
+          <p>队列、提示词、工作副本、预览与模型交互日志保存在本机应用数据目录；Windows 版把 API Key 存入 Windows 凭据管理器，Android 版保存在应用私有配置（每个平台各存一份 Key）。主界面只显示「New API / 百炼 已配置 / 未配置」，不展示你的服务地址；日志和错误提示中的 URL 与密钥会自动隐藏。</p>
+          <p>右上角「日志」实时显示每次测试连接与精修的提示词摘要、候选进度、请求端点路径、协议、重试、回退、响应耗时与保存结果，可按「当前照片」筛选、复制或清空，并写入本机 <span class="guide-code">interaction.log.jsonl</span>。</p>
+          <p>只有开始精修时，照片才会发送到你在设置中配置的平台服务（New API 网关或阿里云百炼），上传前已按设置压缩为长边不超过设定值的 JPG。费用由你的令牌、百炼账号或上游渠道按成功生成的图片张数结算；拉近人物与每增加一张候选都会增加耗时和相应费用。不同模型对五官、手部与服装的保真度不同，交付前请放大复核。</p>
         </div>
         <div class="guide-card">
           <h2>方法论来源与快捷操作</h2>
@@ -2768,7 +3178,9 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.2.0";
+      state.version = (data && data.version) || "0.3.0";
+      state.platform = (data && data.platform) || "windows";
+      document.body.classList.toggle("platform-android", state.platform === "android");
       state.settings = (data && data.settings) || null;
       state.presets = (data && Array.isArray(data.presets) && data.presets) || [];
       state.photos = ((data && Array.isArray(data.library) && data.library) || []).map((p) => ({
@@ -2778,6 +3190,10 @@
         aspect: p.aspect || "original",
         cropFocus: p.cropFocus || "center",
         highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
+        zoomSubject: !!p.zoomSubject,
+        outputCount: clampOutputCount(p.outputCount),
+        candidates: Array.isArray(p.candidates) ? p.candidates : [],
+        selectedCandidate: Math.max(0, Number(p.selectedCandidate) || 0),
         status: p.status || "pending",
         error: p.error || null,
       }));

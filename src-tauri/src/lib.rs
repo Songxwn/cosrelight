@@ -1,3 +1,4 @@
+mod bailian;
 mod commands;
 mod config;
 mod image_ops;
@@ -40,7 +41,22 @@ impl AppState {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("无法创建数据目录 {}: {e}", dir.display()))?;
         }
+        // On Android, exports go to the app-specific external Pictures directory
+        // (`Android/data/<package>/files/Pictures/CosRelight`), which needs no
+        // runtime storage permission and is reachable over USB / file managers.
+        // Desktop keeps `%USERPROFILE%\Pictures\CosRelight`.
+        #[cfg(target_os = "android")]
+        let default_output_dir = app
+            .path()
+            .picture_dir()
+            .map(|dir| dir.join("CosRelight"))
+            .unwrap_or_else(|_| data_dir.join("exports"))
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(not(target_os = "android"))]
         let default_output_dir = config::default_output_dir();
+        // Drop stale temporary picker copies from an interrupted Android import.
+        let _ = std::fs::remove_dir_all(data_dir.join("picked"));
         let config = config::Config::load(&data_dir, &default_output_dir);
         let photos = library::load_library(&data_dir);
         Ok(Self {
@@ -57,7 +73,10 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_android_fs::init());
+    builder
         .setup(|app| {
             let state = AppState::new(app.handle())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
@@ -79,6 +98,7 @@ pub fn run() {
             commands::begin_batch,
             commands::cancel_batch,
             commands::retouch_photo,
+            commands::select_candidate,
             commands::open_output_dir,
             commands::open_file_location,
             commands::clear_logs,

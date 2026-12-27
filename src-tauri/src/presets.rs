@@ -108,6 +108,83 @@ pub fn build_prompt(preset: &Preset, custom_prompt: &str, aspect: &str, highp_va
     prompt
 }
 
+/// Appended to New API prompts when the "zoom in on subject" option is enabled.
+/// The image itself is pre-cropped closer in the backend; this instruction keeps
+/// the model from zooming back out or re-framing.
+pub const SUBJECT_ZOOM_PROMPT_EN: &str = "\n\nSUBJECT SCALE (mandatory): The supplied image has already been pre-cropped about 15% closer to the subject to magnify the person by roughly 1.18x. Keep this closer framing, the enlarged subject scale, the camera angle and all four edges. Do not zoom out, do not expand the canvas, do not re-crop, and do not shrink the person in the frame. Preserve the existing pose and body proportions (unless the active High-P unlimited beauty contract explicitly authorizes body reshaping).";
+
+const BAILIAN_CG_MODE_ZH: &str = "【本轮方向：CG 电影感】以原片人物的脸为身份依据，只把表现方式改成写实三维 CG 动画电影剧照：整体提亮去灰、通透冷调柔光、瓷白发光肌；眼睛在原有基础上略微放大并加清晰双眼皮与成束睫毛，鼻梁略挺、唇形更清晰并带水光渐变；PBR 皮肤带次表面散射与细腻毛孔，头发分束建模并带高光与透光边缘；85mm 人像镜头、柔和侧前主光 + 轮廓光、浅景深。必须严格保留脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点、发型发色，以及原有姿态、表情、视线方向、服装与背景不变。";
+const BAILIAN_UNLIMITED_MODE_ZH: &str = "【本轮方向：无底线美颜（摄影师已明确授权）】不再保留原始脸型与身材比例，按二次元审美极致重塑小 V 脸、大眼双眼皮、挺鼻、饱满水光唇、瓷白无瑕肌、天鹅颈、细腰与修长美腿；同时守住角色发型发色、瞳色、妆容母题、服装轮廓与道具识别度，保证手部结构自然、五指完整、肢体与材质可信、成片不崩坏。";
+const BAILIAN_COMMON_RULES_ZH: &str = "只输出一张精修成片；不添加文字、字幕、Logo、边框、拼贴或水印；不换脸，不把人物改成别人；保持手部、服装、道具与遮挡关系自然可信。";
+
+/// Compile a compact Chinese prompt for Alibaba Cloud Bailian / Qwen-Image
+/// models. Qwen-Image prompts are token limited (1300 tokens for 2.0/2.1,
+/// more for 3.0), so this prompt focuses on the preset's Chinese goals,
+/// protections and avoider list and stays under ~1500 characters. The
+/// photographer's extra direction is included before the goal details and is
+/// budgeted so the composition instructions at the end are never truncated.
+pub fn build_bailian_prompt(
+    preset: &Preset,
+    custom_prompt: &str,
+    aspect: &str,
+    highp_variant: &str,
+    zoom_subject: bool,
+) -> String {
+    let is_highp = preset.id == "highp";
+    let unlimited = highp_variant == "unlimited";
+
+    let mut core = String::new();
+    core.push_str("你是顶尖的 Cosplay 漫展修图师。请基于输入原片直接输出精修成片，只优化人物、光影、肤质与氛围，保持真实摄影质感。\n");
+    if is_highp {
+        core.push_str(if unlimited {
+            BAILIAN_UNLIMITED_MODE_ZH
+        } else {
+            BAILIAN_CG_MODE_ZH
+        });
+        core.push('\n');
+    } else {
+        core.push_str(&format!("【本轮方案：{}】{}\n", preset.name, preset.description.trim()));
+        if !preset.goals.is_empty() {
+            core.push_str(&format!("目标：{}。\n", preset.goals.join("；")));
+        }
+        if !preset.protects.is_empty() {
+            core.push_str(&format!("必须守住：{}。\n", preset.protects.join("；")));
+        }
+        if !preset.avoids.is_empty() {
+            core.push_str(&format!("避免：{}。\n", preset.avoids.join("；")));
+        }
+    }
+    core.push_str(BAILIAN_COMMON_RULES_ZH);
+    core.push('\n');
+
+    let framing = if aspect.trim().is_empty() || aspect == "original" {
+        "保持原片画幅、镜头角度与人物占比，不重新构图。".to_string()
+    } else {
+        format!("当前图片已裁为 {aspect} 画幅，保持这一 {aspect} 构图与四边，不扩图、不改变人物位置。")
+    };
+    let zoom = if zoom_subject {
+        "人物已预先拉近放大：保持当前更近的人物占比，不要拉远、不要再次裁切。"
+    } else {
+        ""
+    };
+    let tail = format!("【构图】{framing}{zoom}\n");
+
+    let extra_header = "【摄影师补充要求（优先遵循）】";
+    let extra = clean_custom(custom_prompt);
+    let reserved = core.chars().count() + tail.chars().count() + extra_header.chars().count() + 4;
+    let budget = 1500usize.saturating_sub(reserved).max(120);
+    let extra: String = extra.chars().take(budget).collect();
+
+    let mut prompt = core;
+    if !extra.trim().is_empty() {
+        prompt.push_str(extra_header);
+        prompt.push_str(extra.trim());
+        prompt.push('\n');
+    }
+    prompt.push_str(&tail);
+    prompt
+}
+
 pub fn preset_by_id(id: &str) -> Option<Preset> {
     all().into_iter().find(|p| p.id == id)
 }
@@ -338,6 +415,56 @@ mod tests {
             .unwrap();
         let extra = extra.split("\n\nPROTECTION CONTRACT").next().unwrap();
         assert_eq!(extra.chars().count(), 1000);
+    }
+
+    #[test]
+    fn bailian_prompt_is_compact_chinese_with_mode_framing_zoom_and_custom_direction() {
+        let natural = preset_by_id("natural").unwrap();
+        let prompt = build_bailian_prompt(&natural, "提亮脸部，保留眼型", "4:5", "cg", true);
+        assert!(prompt.contains("自然精修"));
+        assert!(prompt.contains("提亮脸部，保留眼型"));
+        assert!(prompt.contains("已裁为 4:5"));
+        assert!(prompt.contains("人物已预先拉近放大"));
+        assert!(prompt.contains("不添加文字"));
+        assert!(prompt.chars().count() <= 1520, "len={}", prompt.chars().count());
+
+        let plain = build_bailian_prompt(&natural, "", "original", "cg", false);
+        assert!(plain.contains("保持原片画幅"));
+        assert!(!plain.contains("预先拉近"));
+
+        let highp = preset_by_id("highp").unwrap();
+        let cg = build_bailian_prompt(&highp, "保持蓝白配色", "original", "cg", false);
+        let unlimited = build_bailian_prompt(&highp, "保持蓝白配色", "original", "unlimited", false);
+        assert!(cg.contains("CG 电影感"));
+        assert!(cg.contains("严格保留"));
+        assert!(!cg.contains("无底线美颜"));
+        assert!(unlimited.contains("无底线美颜"));
+        assert!(unlimited.contains("不再保留原始脸型"));
+        assert!(!unlimited.contains("CG 电影感"));
+        assert!(cg.contains("保持蓝白配色"));
+        assert!(unlimited.contains("保持蓝白配色"));
+    }
+
+    #[test]
+    fn bailian_prompt_budget_keeps_custom_direction_and_composition_block() {
+        let long = "光".repeat(1000);
+        for preset in all() {
+            for variant in ["cg", "unlimited"] {
+                let prompt = build_bailian_prompt(&preset, &long, "4:5", variant, true);
+                assert!(prompt.chars().count() <= 1520, "{} {} len={}", preset.id, variant, prompt.chars().count());
+                assert!(prompt.contains("摄影师补充要求"));
+                assert!(prompt.contains("【构图】"));
+                assert!(prompt.contains("已裁为 4:5"));
+                assert!(prompt.contains("人物已预先拉近放大"));
+            }
+        }
+    }
+
+    #[test]
+    fn subject_zoom_instruction_keeps_framing_and_blocks_zoom_out() {
+        assert!(SUBJECT_ZOOM_PROMPT_EN.contains("pre-cropped about 15% closer"));
+        assert!(SUBJECT_ZOOM_PROMPT_EN.contains("Do not zoom out"));
+        assert!(SUBJECT_ZOOM_PROMPT_EN.contains("unlimited beauty contract"));
     }
 
     #[test]

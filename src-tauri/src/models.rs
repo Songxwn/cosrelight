@@ -52,6 +52,24 @@ pub struct PhotoVersion {
     pub prompt: String,
 }
 
+/// One generated candidate from the latest retouch run. The selected candidate
+/// is mirrored into `Photo::output_path` / `after_*` previews so the rest of the
+/// app (gallery, export location, history) keeps working unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoCandidate {
+    pub output_path: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub duration_ms: u64,
+    /// Data URL for the candidate strip. Transient, stripped from library.json.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
+}
+
 /// Persistent queue item. Preview data URLs are attached on demand and never
 /// written into `library.json`, keeping the state file small.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +103,12 @@ pub struct Photo {
     /// or `"unlimited"` (explicitly authorized unrestricted face/body beauty).
     #[serde(default = "default_highp_variant")]
     pub highp_variant: String,
+    /// Pre-crop closer to the subject (85% centre/anchored crop) before retouching.
+    #[serde(default)]
+    pub zoom_subject: bool,
+    /// Number of candidate images requested per retouch run (1..=6, default 2).
+    #[serde(default = "default_output_count")]
+    pub output_count: u8,
     #[serde(default)]
     pub prompt_used: Option<String>,
     #[serde(default)]
@@ -103,6 +127,11 @@ pub struct Photo {
     pub protocol_used: Option<String>,
     #[serde(default)]
     pub versions: Vec<PhotoVersion>,
+    /// Candidates produced by the latest retouch run.
+    #[serde(default)]
+    pub candidates: Vec<PhotoCandidate>,
+    #[serde(default)]
+    pub selected_candidate: usize,
 
     // Preview payloads are sent to the webview (and omitted when absent), but
     // `library::save_library` strips them before writing `library.json`.
@@ -133,6 +162,8 @@ impl Photo {
             aspect: default_aspect(),
             crop_focus: default_focus(),
             highp_variant: default_highp_variant(),
+            zoom_subject: false,
+            output_count: default_output_count(),
             prompt_used: None,
             output_path: None,
             output_width: None,
@@ -142,6 +173,8 @@ impl Photo {
             model_used: None,
             protocol_used: None,
             versions: Vec::new(),
+            candidates: Vec::new(),
+            selected_candidate: 0,
             before_thumb: None,
             after_thumb: None,
             before_preview: None,
@@ -157,6 +190,8 @@ impl Photo {
             aspect: self.aspect.clone(),
             crop_focus: self.crop_focus.clone(),
             highp_variant: self.highp_variant.clone(),
+            zoom_subject: self.zoom_subject,
+            output_count: self.output_count,
         }
     }
 }
@@ -177,6 +212,16 @@ fn default_highp_variant() -> String {
     "cg".to_string()
 }
 
+fn default_output_count() -> u8 {
+    2
+}
+
+pub const MAX_OUTPUT_COUNT: u8 = 6;
+
+pub fn clamp_output_count(value: u8) -> u8 {
+    value.clamp(1, MAX_OUTPUT_COUNT)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoOptions {
@@ -190,6 +235,10 @@ pub struct PhotoOptions {
     pub crop_focus: String,
     #[serde(default = "default_highp_variant")]
     pub highp_variant: String,
+    #[serde(default)]
+    pub zoom_subject: bool,
+    #[serde(default = "default_output_count")]
+    pub output_count: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -227,22 +276,37 @@ pub struct RetouchRequest {
     pub crop_focus: String,
     #[serde(default = "default_highp_variant")]
     pub highp_variant: String,
+    #[serde(default)]
+    pub zoom_subject: bool,
+    #[serde(default = "default_output_count")]
+    pub output_count: u8,
 }
 
 /// Non-secret settings sent to the webview.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicSettings {
+    /// Active platform: `"newapi"` or `"bailian"`.
+    pub provider: String,
+    /// New API base URL.
     pub base_url: String,
+    /// New API model.
     pub model: String,
     pub protocol: String,
+    /// Alibaba Cloud Bailian service base URL.
+    pub bailian_base_url: String,
+    /// Alibaba Cloud Bailian model.
+    pub bailian_model: String,
     pub output_dir: String,
     pub export_format: String,
     pub export_size: String,
     pub input_edge: u32,
     pub jpeg_quality: u8,
     pub request_timeout_secs: u64,
+    /// Whether the currently active provider has a saved API key.
     pub has_api_key: bool,
+    pub has_api_key_newapi: bool,
+    pub has_api_key_bailian: bool,
     pub api_root: String,
 }
 
@@ -250,6 +314,10 @@ pub struct PublicSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsInput {
+    /// `"newapi"` or `"bailian"`; empty keeps the current provider.
+    #[serde(default)]
+    pub provider: String,
+    /// Base URL / model of the selected provider.
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
@@ -307,6 +375,8 @@ pub struct LogEntry {
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
     pub version: String,
+    /// `"windows"`, `"android"` or `"other"`.
+    pub platform: String,
     pub settings: PublicSettings,
     pub presets: Vec<Preset>,
     pub library: Vec<Photo>,

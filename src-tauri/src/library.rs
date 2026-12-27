@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use image::DynamicImage;
 
 use crate::image_ops::{preview_jpeg, read_jpeg_data_url, PREVIEW_EDGE, PREVIEW_QUALITY, THUMB_EDGE, THUMB_QUALITY};
-use crate::models::{Photo, PhotoStatus};
+use crate::models::{Photo, PhotoStatus, MAX_OUTPUT_COUNT};
 
 #[derive(Debug, Clone)]
 pub struct PreviewFiles {
@@ -58,6 +58,9 @@ pub fn save_library(data_dir: &Path, photos: &[Photo]) -> Result<(), String> {
             copy.after_thumb = None;
             copy.before_preview = None;
             copy.after_preview = None;
+            for candidate in copy.candidates.iter_mut() {
+                candidate.thumb = None;
+            }
             copy
         })
         .collect();
@@ -106,6 +109,40 @@ pub fn save_preview_pair(
     Ok(())
 }
 
+pub fn candidate_thumb_path(previews_dir: &Path, id: &str, index: usize) -> PathBuf {
+    previews_dir.join(format!("{id}_cand_{index}_thumb.jpg"))
+}
+
+/// Remove all candidate strip thumbnails for a photo (e.g. before a new run).
+pub fn clear_candidate_thumbs(previews_dir: &Path, id: &str) {
+    for index in 0..MAX_OUTPUT_COUNT as usize {
+        let path = candidate_thumb_path(previews_dir, id, index);
+        if path.is_file() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Save the 480px thumbnail shown in the candidate output strip.
+pub fn save_candidate_thumb(
+    previews_dir: &Path,
+    id: &str,
+    index: usize,
+    img: &DynamicImage,
+) -> Result<(), String> {
+    fs::create_dir_all(previews_dir).map_err(|e| format!("无法创建候选缩略图目录: {e}"))?;
+    let bytes = preview_jpeg(img, THUMB_EDGE, THUMB_QUALITY)?;
+    fs::write(candidate_thumb_path(previews_dir, id, index), bytes)
+        .map_err(|e| format!("无法写入候选缩略图: {e}"))
+}
+
+/// Attach data URLs for candidate strip thumbnails to the candidate list.
+pub fn attach_candidate_thumbs(previews_dir: &Path, photo: &mut Photo) {
+    for (index, candidate) in photo.candidates.iter_mut().enumerate() {
+        candidate.thumb = read_jpeg_data_url(&candidate_thumb_path(previews_dir, &photo.id, index));
+    }
+}
+
 /// Remove only the working copies of a photo. Exported final files in the
 /// user's output directory are never touched.
 pub fn cleanup_working_files(previews_dir: &Path, photo: &Photo) {
@@ -117,6 +154,12 @@ pub fn cleanup_working_files(previews_dir: &Path, photo: &Photo) {
         files.after_full,
         files.after_thumb,
     ] {
+        if path.is_file() {
+            let _ = fs::remove_file(path);
+        }
+    }
+    for index in 0..MAX_OUTPUT_COUNT as usize {
+        let path = candidate_thumb_path(previews_dir, &photo.id, index);
         if path.is_file() {
             let _ = fs::remove_file(path);
         }
@@ -135,6 +178,20 @@ mod tests {
         photo.before_thumb = Some("data:image/jpeg;base64,AAAA".into());
         photo.before_preview = Some("data:image/jpeg;base64,BBBB".into());
         photo.after_preview = Some("data:image/jpeg;base64,CCCC".into());
+        photo.candidates.push(crate::models::PhotoCandidate {
+            output_path: "out_1.jpg".into(),
+            width: 1024,
+            height: 1536,
+            duration_ms: 1000,
+            thumb: Some("data:image/jpeg;base64,DDDD".into()),
+        });
+        photo.candidates.push(crate::models::PhotoCandidate {
+            output_path: "out_2.jpg".into(),
+            width: 1024,
+            height: 1536,
+            duration_ms: 1000,
+            thumb: Some("data:image/jpeg;base64,EEEE".into()),
+        });
 
         // Tauri serializes this value straight to the webview.
         let frontend = serde_json::to_value(&photo).unwrap();
@@ -150,6 +207,9 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].before_thumb.is_none());
         assert!(loaded[0].after_preview.is_none());
+        assert_eq!(loaded[0].candidates.len(), 2);
+        assert!(loaded[0].candidates.iter().all(|c| c.thumb.is_none()));
+        assert_eq!(loaded[0].candidates[1].output_path, "out_2.jpg");
         let _ = fs::remove_dir_all(&dir);
     }
 }

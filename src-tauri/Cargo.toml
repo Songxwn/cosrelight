@@ -1,6 +1,6 @@
 [package]
 name = "cosrelight"
-version = "0.2.0"
+version = "0.3.0"
 description = "CosRelight - automated cosplay and convention photo retouching studio powered by New API image models"
 authors = ["Songxwn"]
 edition = "2021"
@@ -29,9 +29,19 @@ rawler = "0.8.0"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-rfd = "0.15"
-keyring = { version = "3", features = ["windows-native"] }
 kamadak-exif = "0.6"
+
+# Desktop file dialogs (Android uses the Storage Access Framework via tauri-plugin-android-fs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.15"
+
+# Windows Credential Manager. Android/Linux keep the API key in the app-private config.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+# Android SAF picker + read access to selected content URIs.
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-android-fs = "31.0.1"
 
 [profile.release]
 # Keep unwinding so a malformed / unsupported RAW decoder panic is caught at the

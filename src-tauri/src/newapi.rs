@@ -32,7 +32,7 @@ pub struct TraceEvent {
 }
 
 impl TraceEvent {
-    fn new(level: &'static str, stage: &'static str, message: impl Into<String>, detail: Option<String>) -> Self {
+    pub(crate) fn new(level: &'static str, stage: &'static str, message: impl Into<String>, detail: Option<String>) -> Self {
         Self {
             level,
             stage,
@@ -44,6 +44,7 @@ impl TraceEvent {
 
 pub type TraceFn<'a> = &'a (dyn Fn(TraceEvent) + Send + Sync);
 
+#[derive(Clone, Copy)]
 pub struct CallContext<'a> {
     pub root: &'a str,
     pub api_key: &'a str,
@@ -883,6 +884,73 @@ pub async fn generate_retouch(client: &Client, ctx: CallContext<'_>) -> Result<G
         }
     }
     Err(format!("修图请求失败。{}", failures.join("；")))
+}
+
+/// Generate up to `count` candidate images through New API. Each candidate is a
+/// separate request (n=1 in the model payload) so it works with every gateway,
+/// Images or Chat protocol, and with models that only return one image.
+///
+/// Cancellation aborts the whole run. A failure on a later candidate keeps the
+/// candidates that already succeeded (the first failure stops further requests);
+/// if no candidate succeeds the regular error is returned.
+pub async fn generate_retouch_candidates(
+    client: &Client,
+    ctx: CallContext<'_>,
+    count: usize,
+) -> Result<Vec<GeneratedImage>, String> {
+    let count = count.clamp(1, 6);
+    check_cancel(ctx.cancel)?;
+    if count == 1 {
+        return Ok(vec![generate_retouch(client, ctx).await?]);
+    }
+    let mut outputs: Vec<GeneratedImage> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for index in 0..count {
+        check_cancel(ctx.cancel)?;
+        trace(
+            &ctx,
+            TraceEvent::new(
+                "info",
+                "candidate",
+                format!("开始生成候选成片 {}/{}", index + 1, count),
+                Some(format!("New API · Images / Chat 自动选择 · model={}", ctx.model)),
+            ),
+        );
+        match generate_retouch(client, ctx).await {
+            Ok(image) => outputs.push(image),
+            Err(error) => {
+                if error == CANCELLED_MARKER {
+                    return Err(CANCELLED_MARKER.to_string());
+                }
+                errors.push(format!("候选 {}/{}：{}", index + 1, count, error));
+                trace(
+                    &ctx,
+                    TraceEvent::new(
+                        "warn",
+                        "candidate",
+                        format!("候选成片 {}/{} 生成失败，停止继续请求", index + 1, count),
+                        Some(error),
+                    ),
+                );
+                break;
+            }
+        }
+    }
+    if outputs.is_empty() {
+        return Err(format!("修图请求失败。{}", errors.join("；")));
+    }
+    if !errors.is_empty() {
+        trace(
+            &ctx,
+            TraceEvent::new(
+                "warn",
+                "candidate",
+                format!("已保留 {} 张候选成片，其余候选未能生成", outputs.len()),
+                Some(errors.join("；")),
+            ),
+        );
+    }
+    Ok(outputs)
 }
 
 fn models_from_payload(value: &Value) -> Vec<String> {

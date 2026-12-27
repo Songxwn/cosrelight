@@ -100,9 +100,12 @@
   const HIGHP_LABEL = { cg: "CG 电影感", unlimited: "无底线美颜" };
 
   const settings = {
+    provider: "newapi",
     baseUrl: "https://newapi.example.com",
     model: "gpt-image-1",
     protocol: "auto",
+    bailianBaseUrl: "https://dashscope.aliyuncs.com",
+    bailianModel: "qwen-image-3.0-pro",
     outputDir: "F:\\Pictures\\CosRelight",
     exportFormat: "jpg",
     exportSize: "native",
@@ -110,6 +113,8 @@
     jpegQuality: 93,
     requestTimeoutSecs: 300,
     hasApiKey: true,
+    hasApiKeyNewapi: true,
+    hasApiKeyBailian: false,
     apiRoot: "https://newapi.example.com/v1",
   };
 
@@ -136,6 +141,10 @@
       durationMs: 18420,
       modelUsed: "gpt-image-1",
       protocolUsed: "images",
+      zoomSubject: false,
+      outputCount: 2,
+      candidates: [],
+      selectedCandidate: 0,
       versions: [],
       _before: img("exusiai-before.webp"),
       _after: img("exusiai-after.webp"),
@@ -162,6 +171,10 @@
       durationMs: 15780,
       modelUsed: "gpt-image-1",
       protocolUsed: "images",
+      zoomSubject: false,
+      outputCount: 2,
+      candidates: [],
+      selectedCandidate: 0,
       versions: [],
       _before: img("rosmontis-before.webp"),
       _after: img("rosmontis-after.webp"),
@@ -188,6 +201,10 @@
       durationMs: null,
       modelUsed: null,
       protocolUsed: null,
+      zoomSubject: false,
+      outputCount: 2,
+      candidates: [],
+      selectedCandidate: 0,
       versions: [],
       _before: img("dusk-before.webp"),
       _after: img("dusk-after.webp"),
@@ -214,6 +231,10 @@
       durationMs: null,
       modelUsed: null,
       protocolUsed: null,
+      zoomSubject: false,
+      outputCount: 2,
+      candidates: [],
+      selectedCandidate: 0,
       versions: [],
       _before: img("yao-before.webp"),
       _after: img("yao-after.webp"),
@@ -248,6 +269,24 @@
     return /\/v1$/i.test(b) ? b : `${b}/v1`;
   }
 
+  const BAILIAN_MODELS = [
+    "qwen-image-3.0-pro",
+    "qwen-image-3.0",
+    "qwen-image-2.1-pro",
+    "qwen-image-2.1-turbo",
+    "qwen-image-2.0-pro",
+    "qwen-image-2.0",
+  ];
+
+  function bailianEndpoint(base) {
+    let b = String(base || "").trim().replace(/\/+$/, "");
+    if (!b) return "";
+    if (!/^https?:\/\//i.test(b)) b = `https://${b}`;
+    b = b.replace(/\/api\/v1\/services\/aigc\/multimodal-generation\/generation$/i, "");
+    b = b.replace(/\/compatible-mode\/v1$/i, "").replace(/\/api\/v1$/i, "");
+    return `${b.replace(/\/+$/, "")}/api/v1/services/aigc/multimodal-generation/generation`;
+  }
+
   function pad(n) {
     return String(n).padStart(2, "0");
   }
@@ -266,6 +305,10 @@
     const { _before, _after, ...rest } = item;
     return {
       ...rest,
+      zoomSubject: !!item.zoomSubject,
+      outputCount: item.outputCount || 2,
+      selectedCandidate: item.selectedCandidate || 0,
+      candidates: (item.candidates || []).map((c) => ({ ...c, thumb: c.thumb || null })),
       error: rest.error ?? null,
       beforeThumb: _before || rest.beforeThumb || null,
       afterThumb: item.outputPath ? _after || null : null,
@@ -287,8 +330,11 @@
 
   const handlers = {
     async get_bootstrap() {
+      settings.hasApiKey = settings.provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
+      settings.apiRoot = settings.provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       return {
-        version: "0.2.0",
+        version: "0.3.0",
+        platform: "windows",
         settings: { ...settings },
         presets: PRESETS,
         library: library.map((item) => toUi(item)),
@@ -297,67 +343,85 @@
     },
 
     async save_settings({ input }) {
-      for (const key of [
-        "baseUrl",
-        "model",
-        "protocol",
-        "outputDir",
-        "exportFormat",
-        "exportSize",
-        "inputEdge",
-        "jpegQuality",
-        "requestTimeoutSecs",
-      ]) {
+      const provider = input.provider === "bailian" ? "bailian" : input.provider === "newapi" ? "newapi" : settings.provider;
+      settings.provider = provider;
+      if (provider === "bailian") {
+        if (input.baseUrl) settings.bailianBaseUrl = input.baseUrl;
+        if (input.model) settings.bailianModel = input.model;
+      } else {
+        if (input.baseUrl) settings.baseUrl = input.baseUrl;
+        if (input.model) settings.model = input.model;
+        if (input.protocol) settings.protocol = input.protocol;
+      }
+      for (const key of ["outputDir", "exportFormat", "exportSize", "inputEdge", "jpegQuality", "requestTimeoutSecs"]) {
         if (input[key] !== undefined && input[key] !== null && input[key] !== "") {
           settings[key] = input[key];
         }
       }
-      if (input.clearApiKey) settings.hasApiKey = false;
-      if (input.apiKey && input.apiKey.trim()) settings.hasApiKey = true;
-      settings.apiRoot = apiRoot(settings.baseUrl);
+      const flag = provider === "bailian" ? "hasApiKeyBailian" : "hasApiKeyNewapi";
+      if (input.clearApiKey) settings[flag] = false;
+      if (input.apiKey && input.apiKey.trim()) settings[flag] = true;
+      settings.hasApiKey = !!settings[flag];
+      settings.apiRoot = provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       await delay(180);
       return { ...settings };
     },
 
     async test_connection({ input }) {
-      const base = (input.baseUrl || settings.baseUrl || "").trim();
-      const key = (input.apiKey || "").trim() || (settings.hasApiKey && !input.clearApiKey ? "saved" : "");
+      const provider = input.provider === "bailian" ? "bailian" : input.provider === "newapi" ? "newapi" : settings.provider;
+      const isBailian = provider === "bailian";
+      const base = (input.baseUrl || (isBailian ? settings.bailianBaseUrl : settings.baseUrl) || "").trim();
+      const savedFlag = isBailian ? settings.hasApiKeyBailian : settings.hasApiKeyNewapi;
+      const key = (input.apiKey || "").trim() || (savedFlag && !input.clearApiKey ? "saved" : "");
       const fail = (message) => {
-        emitLog("error", "test", "New API 连接测试失败", message);
+        emitLog("error", "test", isBailian ? "百炼连接测试失败" : "New API 连接测试失败", message);
         throw message;
       };
-      if (!base) fail("请先填写 New API 地址，例如 https://your-newapi.example.com");
-      if (!key) fail("请先填写 API Key（sk-...）");
-      if (/fail|invalid/i.test(base)) fail("无法连接 New API 服务器，请检查网络、代理与 New API 设置。");
-      if (/bad|invalid/i.test(key)) fail("API Key 无效或已过期（HTTP 401）: Invalid token");
+      if (!base) fail(isBailian ? "请先填写阿里云百炼服务地址，例如 https://dashscope.aliyuncs.com" : "请先填写 New API 地址，例如 https://your-newapi.example.com");
+      if (!key) fail(isBailian ? "请先填写百炼 API Key（sk-...）" : "请先填写 API Key（sk-...）");
+      if (/fail|invalid/i.test(base)) fail(isBailian ? "无法连接阿里云百炼服务，请检查服务地址、网络或代理设置。" : "无法连接 New API 服务器，请检查网络、代理与 New API 设置。");
+      if (/bad|invalid/i.test(key)) fail(isBailian ? "百炼 API Key 无效或已过期（HTTP 401）: InvalidApiKey" : "API Key 无效或已过期（HTTP 401）: Invalid token");
       await delay(720);
-      const model = (input.model || settings.model || "").trim();
-      const matched = MODELS.includes(model);
+      const model = (input.model || (isBailian ? settings.bailianModel : settings.model) || "").trim();
+      const catalogue = isBailian ? BAILIAN_MODELS : MODELS;
+      const matched = catalogue.includes(model);
       emitLog(
         "success",
         "test",
-        "New API 连接测试成功",
-        `GET /v1/models · ${MODELS.length} 个可用模型 · 耗时 286 ms · 测试模型：${model}（${matched ? "当前模型在可用列表中" : "当前模型不在返回列表中，请确认模型名或令牌权限"}）`
+        isBailian ? "百炼连接测试成功" : "New API 连接测试成功",
+        isBailian
+          ? `GET /api/v1/models（capabilities=IG）· ${catalogue.length} 个模型 · 耗时 286 ms · 测试模型：${model}（${matched ? "当前模型在可用列表中" : "当前模型不在返回列表中，请确认模型名或权限"}）`
+          : `GET /v1/models · ${catalogue.length} 个可用模型 · 耗时 286 ms · 测试模型：${model}（${matched ? "当前模型在可用列表中" : "当前模型不在返回列表中，请确认模型名或令牌权限"}）`
       );
       return {
         ok: true,
         latencyMs: 286,
-        modelCount: MODELS.length,
+        modelCount: catalogue.length,
         matchedModel: matched,
         message: matched
-          ? `连接成功，共 ${MODELS.length} 个模型，当前模型可用。`
-          : `连接成功，共 ${MODELS.length} 个模型；列表中没有「${model}」，如为手工填写请确认模型名或令牌权限。`,
+          ? isBailian
+            ? `连接成功，百炼鉴权有效；当前模型「${model}」可用（浏览器预览模拟）。`
+            : `连接成功，共 ${catalogue.length} 个模型，当前模型可用。`
+          : `连接成功，但列表中没有「${model}」，如为手工填写请确认模型名与权限。`,
       };
     },
 
     async list_models({ input }) {
-      const base = (input.baseUrl || settings.baseUrl || "").trim();
-      const key = (input.apiKey || "").trim() || (settings.hasApiKey ? "saved" : "");
+      const provider = input.provider === "bailian" ? "bailian" : input.provider === "newapi" ? "newapi" : settings.provider;
+      const isBailian = provider === "bailian";
+      const base = (input.baseUrl || (isBailian ? settings.bailianBaseUrl : settings.baseUrl) || "").trim();
+      const savedFlag = isBailian ? settings.hasApiKeyBailian : settings.hasApiKeyNewapi;
+      const key = (input.apiKey || "").trim() || (savedFlag ? "saved" : "");
       if (!base || !key) {
-        emitLog("error", "models", "拉取模型列表失败", "请先填写 New API 地址与 API Key。");
-        throw "请先填写 New API 地址与 API Key。";
+        const message = isBailian ? "请先填写百炼服务地址与 API Key。" : "请先填写 New API 地址与 API Key。";
+        emitLog("error", "models", isBailian ? "加载百炼模型列表失败" : "拉取模型列表失败", message);
+        throw message;
       }
       await delay(620);
+      if (isBailian) {
+        emitLog("info", "models", `百炼图像模型列表已加载 · ${BAILIAN_MODELS.length} 个模型`, `百炼内置与在线图像模型 · 示例：${BAILIAN_MODELS.slice(0, 6).join("、")}`);
+        return BAILIAN_MODELS;
+      }
       emitLog("info", "models", `模型列表已拉取 · ${MODELS.length} 个可用模型`, `GET /v1/models · 示例：${MODELS.slice(0, 6).join("、")}`);
       return MODELS;
     },
@@ -400,6 +464,8 @@
           aspect: "original",
           cropFocus: "center",
           highpVariant: "cg",
+          zoomSubject: false,
+          outputCount: 2,
           promptUsed: null,
           outputPath: null,
           outputWidth: null,
@@ -408,6 +474,8 @@
           durationMs: null,
           modelUsed: null,
           protocolUsed: null,
+          candidates: [],
+          selectedCandidate: 0,
           versions: [],
           _before: beforeUrl,
           _after: before === "exusiai-before.webp" ? img("exusiai-after.webp") : before === "dusk-before.webp" ? img("dusk-after.webp") : before === "rosmontis-before.webp" ? img("rosmontis-after.webp") : img("yao-after.webp"),
@@ -427,6 +495,8 @@
           item.aspect = options.aspect;
           item.cropFocus = options.cropFocus;
           item.highpVariant = options.highpVariant === "unlimited" ? "unlimited" : "cg";
+          item.zoomSubject = !!options.zoomSubject;
+          item.outputCount = Math.min(6, Math.max(1, Number(options.outputCount) || 2));
         }
       }
     },
@@ -468,43 +538,70 @@
       const preset = PRESETS.find((p) => p.id === req.presetId) || PRESETS[0];
       const pv = req.highpVariant === "unlimited" ? "unlimited" : "cg";
       const isHighp = preset.id === "highp";
+      const isBailian = settings.provider === "bailian";
+      const activeModel = isBailian ? settings.bailianModel : settings.model;
+      const outputCount = Math.min(6, Math.max(1, Math.round(Number(req.outputCount) || 2)));
+      const zoomOn = !!req.zoomSubject;
       const variantNote = isHighp ? ` · 高P方向：${HIGHP_LABEL[pv]}` : "";
+      const zoomNote = zoomOn ? " · 拉近人物" : "";
       const aspectLabel = !req.aspect || req.aspect === "original" ? "原幅" : req.aspect;
-      const protoLabel = (p) => (p === "chat" ? "Chat 兼容" : "Images API");
+      const protoLabel = (p) => (p === "chat" ? "Chat 兼容" : p === "bailian" ? "百炼多模态生成" : "Images API");
+      const platformLabel = isBailian ? "阿里云百炼" : "New API";
 
       emitLog(
         "info",
         "start",
-        `开始精修 · ${preset.name}${variantNote}`,
-        `送修 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}/${settings.exportSize === "native" ? "模型原尺寸" : settings.exportSize} · 模型 ${settings.model} · 协议 ${settings.protocol === "auto" ? "自动推荐" : protoLabel(settings.protocol)}`,
+        `开始精修 · ${preset.name}${variantNote}${zoomNote} · ${outputCount} 张候选`,
+        `送修 ${aspectLabel}${zoomOn ? " · 主体拉近（裁至 85%）" : ""} · 导出 ${String(settings.exportFormat).toUpperCase()}/${settings.exportSize === "native" ? "模型原尺寸" : settings.exportSize} · 平台 ${platformLabel} · 模型 ${activeModel} · 协议 ${isBailian ? "百炼多模态生成" : settings.protocol === "auto" ? "自动推荐" : protoLabel(settings.protocol)}`,
         item
       );
       emitLog(
         "info",
         "prompt",
-        `提示词已编译 · ${isHighp ? 3650 : 2100} 字符（浏览器演示为模拟数值）`,
-        `方案：${preset.name}${variantNote} · 规则：${isHighp ? (pv === "unlimited" ? "高P · 无底线美颜契约" : "高P · CG 电影感契约（严格身份保真）") : "保真契约"} · 补充要求：${(req.customPrompt || "").trim().length} 字符\n[browser preview mock] ${preset.name}${variantNote}`,
+        `提示词已编译 · ${isBailian ? 680 : isHighp ? 3650 : 2100} 字符（浏览器演示为模拟数值）`,
+        `方案：${preset.name}${variantNote}${zoomNote} · 规则：${isHighp ? (pv === "unlimited" ? "高P · 无底线美颜契约" : "高P · CG 电影感契约（严格身份保真）") : "保真契约"} · 平台：${platformLabel} · 补充要求：${(req.customPrompt || "").trim().length} 字符\n[browser preview mock] ${preset.name}${variantNote}${zoomNote}`,
         item
       );
 
-      const modelLower = String(settings.model || "").toLowerCase();
-      const preferredChat = settings.protocol === "chat" || (settings.protocol === "auto" && (modelLower.includes("gemini") || modelLower.includes("banana")));
-      const fallbackChat = !preferredChat && modelLower.includes("fallback");
-      let actualProtocol = preferredChat ? "chat" : "images";
+      const modelLower = String(activeModel || "").toLowerCase();
+      const preferredChat = !isBailian && (settings.protocol === "chat" || (settings.protocol === "auto" && (modelLower.includes("gemini") || modelLower.includes("banana"))));
+      const fallbackChat = !isBailian && !preferredChat && modelLower.includes("fallback");
+      let actualProtocol = isBailian ? "bailian" : preferredChat ? "chat" : "images";
+      const uploadSize = req.aspect === "4:5" || req.aspect === "3:4" || req.aspect === "9:16" ? "1024x1536" : req.aspect === "16:9" ? "1536x1024" : "1024x1024";
 
+      if (outputCount > 1) {
+        emitLog(
+          "info",
+          "candidate",
+          `开始生成候选成片 1/${outputCount}`,
+          isBailian
+            ? `阿里云百炼 · model=${activeModel} · 本次请求 n=${outputCount} · size=${uploadSize.replace("x", "*")}`
+            : `New API · 逐张候选请求 · model=${activeModel}`,
+          item
+        );
+      }
       const sendRequestLog = (protocol, retryNote = "") => {
-        if (protocol === "chat") {
-          emitLog("info", "request", `Chat ${retryNote}请求已发送：POST /v1/chat/completions`, `application/json · model=${settings.model} · modalities=["image","text"] · messages=[text + image_url(data URL)] · 等待模型响应…`, item);
+        if (protocol === "bailian") {
+          emitLog(
+            "info",
+            "request",
+            "百炼请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation",
+            `application/json · model=${activeModel} · n=${outputCount} · size=${uploadSize.replace("x", "*")} · image=data URL · prompt_extend=false · watermark=false · 等待模型响应…`,
+            item
+          );
+        } else if (protocol === "chat") {
+          emitLog("info", "request", `Chat ${retryNote}请求已发送：POST /v1/chat/completions`, `application/json · model=${activeModel} · modalities=["image","text"] · messages=[text + image_url(data URL)] · 等待模型响应…`, item);
         } else {
-          const size = req.aspect === "4:5" || req.aspect === "3:4" || req.aspect === "9:16" ? "1024x1536" : req.aspect === "16:9" ? "1536x1024" : "1024x1024";
-          emitLog("info", "request", `Images ${retryNote}请求已发送：POST /v1/images/edits`, `multipart/form-data · model=${settings.model} · size=${size} · image=image/jpeg · 等待模型响应…`, item);
+          emitLog("info", "request", `Images ${retryNote}请求已发送：POST /v1/images/edits`, `multipart/form-data · model=${activeModel} · size=${uploadSize} · image=image/jpeg · 等待模型响应…`, item);
         }
       };
       sendRequestLog(actualProtocol);
 
-      if (/fail/i.test(settings.model)) {
+      if (/fail/i.test(String(activeModel))) {
         await delay(600);
-        const message = "修图请求失败。Images 协议 — 请求被拒绝，可能是模型不支持当前参数或协议（HTTP 400）: model not found";
+        const message = isBailian
+          ? "百炼修图请求失败。请求被拒绝，可能是模型不支持当前参数（HTTP 400）: model not found"
+          : "修图请求失败。Images 协议 — 请求被拒绝，可能是模型不支持当前参数或协议（HTTP 400）: model not found";
         emitLog("error", "error", `精修失败 · ${item.name}`, message, item);
         throw message;
       }
@@ -514,20 +611,42 @@
         sendRequestLog("chat", "回退重试");
       }
 
-      const duration = 1500 + Math.floor(Math.random() * 700);
+      const duration = (1500 + Math.floor(Math.random() * 700)) * (outputCount > 1 ? 1.5 : 1);
+      const waitMs = Math.round(duration);
       const started = Date.now();
-      while (Date.now() - started < duration) {
+      while (Date.now() - started < waitMs) {
         await delay(80);
         if (cancelled) {
           emitLog("warn", "cancel", `已停止 · ${item.name}`, "在途请求已中止，本张照片恢复为待修状态，未生成成片。", item);
           throw CANCEL_MARKER;
         }
       }
-      emitLog("success", "response", `${protoLabel(actualProtocol)} 响应成功 · 已获取图片（browser preview mock）`, `HTTP 200 · 耗时 ${duration} ms · protocol=${actualProtocol}`, item);
-      emitLog("info", "result", "模型返回图片已接收，开始整理成片", `实际协议：${protoLabel(actualProtocol)} · 目标画幅 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}`, item);
+      const returnedCount = outputCount;
+      emitLog(
+        "success",
+        "response",
+        isBailian
+          ? `百炼响应成功 · 已获取 ${returnedCount} 张候选成片（browser preview mock）`
+          : `${protoLabel(actualProtocol)} 响应成功 · 已获取${returnedCount > 1 ? ` ${returnedCount} 张候选图片` : "图片"}（browser preview mock）`,
+        `HTTP 200 · 图片 ${returnedCount} 张 · 耗时 ${waitMs} ms · protocol=${actualProtocol}`,
+        item
+      );
+      emitLog("info", "result", `模型返回 ${returnedCount} 张候选图片已接收，开始整理成片`, `实际协议：${protoLabel(actualProtocol)} · 目标画幅 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}`, item);
 
-      const dims = outputDims(req.aspect) || { width: 1024, height: 1536 };
+      const baseDims = outputDims(req.aspect) || { width: 1024, height: 1536 };
+      const dims = zoomOn ? { width: Math.max(1, Math.round(baseDims.width * 0.85)), height: Math.max(1, Math.round(baseDims.height * 0.85)) } : baseDims;
       const stem = item.name.replace(/\.[^.]+$/, "");
+      const stampStr = stamp();
+      const candidates = Array.from({ length: returnedCount }, (_, i) => {
+        const suffix = returnedCount > 1 ? `_${i + 1}` : "";
+        return {
+          outputPath: `${settings.outputDir}\\${stem}_CosRelight_${preset.slug}_${stampStr}${suffix}.jpg`,
+          width: dims.width,
+          height: dims.height,
+          durationMs: waitMs,
+          thumb: item._after,
+        };
+      });
       Object.assign(item, {
         status: "done",
         error: null,
@@ -536,30 +655,51 @@
         aspect: req.aspect || "original",
         cropFocus: req.cropFocus || "center",
         highpVariant: pv,
-        promptUsed: `[browser preview mock] ${preset.name}${variantNote}`,
-        outputPath: `${settings.outputDir}\\${stem}_CosRelight_${preset.slug}_${stamp()}.jpg`,
+        zoomSubject: zoomOn,
+        outputCount,
+        promptUsed: `[browser preview mock] ${preset.name}${variantNote}${zoomNote}`,
+        outputPath: candidates[0].outputPath,
         outputWidth: dims.width,
         outputHeight: dims.height,
         editedAt: nowText(),
-        durationMs: duration,
-        modelUsed: settings.model,
+        durationMs: waitMs,
+        modelUsed: activeModel,
         protocolUsed: actualProtocol,
+        candidates,
+        selectedCandidate: 0,
       });
       item.versions = item.versions || [];
-      item.versions.push({
-        outputPath: item.outputPath,
-        editedAt: item.editedAt,
-        presetId: preset.id,
-        aspect: item.aspect,
-        width: dims.width,
-        height: dims.height,
-        durationMs: duration,
-        model: settings.model,
-        protocol: actualProtocol,
-        prompt: item.promptUsed,
+      candidates.forEach((candidate, index) => {
+        item.versions.push({
+          outputPath: candidate.outputPath,
+          editedAt: item.editedAt,
+          presetId: preset.id,
+          aspect: item.aspect,
+          width: dims.width,
+          height: dims.height,
+          durationMs: waitMs,
+          model: activeModel,
+          protocol: actualProtocol,
+          prompt: item.promptUsed,
+        });
+        const message = returnedCount > 1 ? `成片候选 ${index + 1}/${returnedCount} 已保存：${candidate.outputPath.split("\\").pop()}` : `成片已保存：${candidate.outputPath.split("\\").pop()}`;
+        emitLog("success", "save", message, `成片 ${dims.width}×${dims.height} · ${String(settings.exportFormat).toUpperCase()} · 候选 ${index + 1}/${returnedCount} · 已写入成片目录（浏览器演示模式）`, item);
       });
-      emitLog("success", "save", `成片已保存：${item.outputPath.split("\\").pop()}`, `成片 ${dims.width}×${dims.height} · ${String(settings.exportFormat).toUpperCase()} · 已写入成片目录（浏览器演示模式）`, item);
-      emitLog("success", "done", `精修完成 · 总耗时 ${(duration / 1000).toFixed(1)}s`, `方案：${preset.name}${variantNote} · 模型：${settings.model} · 实际协议：${protoLabel(actualProtocol)} · 输出：${dims.width}×${dims.height} · 历史版本：${item.versions.length}`, item);
+      emitLog("success", "done", `精修完成 · 总耗时 ${(waitMs / 1000).toFixed(1)}s`, `方案：${preset.name}${variantNote}${zoomNote} · 平台：${platformLabel} · 模型：${activeModel} · 实际协议：${protoLabel(actualProtocol)} · 候选 ${returnedCount} 张（已选 1/${returnedCount}） · 当前成片 ${dims.width}×${dims.height} · 历史版本：${item.versions.length}`, item);
+      return toUi(item, true);
+    },
+
+    async select_candidate({ id, index }) {
+      const item = library.find((p) => p.id === id);
+      if (!item) throw "照片不在队列中，可能已被移除。";
+      const candidate = (item.candidates || [])[index];
+      if (!candidate) throw "候选成片不存在，请重新精修。";
+      item.selectedCandidate = index;
+      item.outputPath = candidate.outputPath;
+      item.outputWidth = candidate.width;
+      item.outputHeight = candidate.height;
+      item.durationMs = candidate.durationMs;
+      await delay(120);
       return toUi(item, true);
     },
 

@@ -1,4 +1,4 @@
-name: Build Windows x64
+name: Build Windows & Android
 
 on:
   push:
@@ -10,11 +10,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-build-${{ github.ref }}
+  group: cosrelight-build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  windows:
     name: Windows x64 installer
     runs-on: windows-latest
     steps:
@@ -54,10 +54,10 @@ jobs:
           $target = 'src-tauri\target\x86_64-pc-windows-msvc\release'
           Get-ChildItem "$target\bundle\nsis\*-setup.exe" | Copy-Item -Destination dist
           Get-ChildItem "$target\bundle\msi\*.msi" | Copy-Item -Destination dist
-          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.2.0_x64_portable.exe"
+          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.3.0_x64_portable.exe"
           Get-ChildItem dist | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
-      - name: Upload installers as workflow artifacts
+      - name: Upload Windows installers as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: CosRelight-windows-x64
@@ -65,8 +65,144 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release (version tags)
-        if: startsWith(github.ref, 'refs/tags/v')
+  android:
+    name: Android ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-arm64
+
+      - name: Setup Node (Tauri CLI only)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Tauri CLI
+        run: npm install --global "@tauri-apps/cli@^2"
+
+      - name: Configure Android toolchain environment
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "NDK_HOME=${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"
+          rustup target list --installed
+
+      - name: Initialize Tauri Android project
+        working-directory: src-tauri
+        env:
+          CI: "true"
+        run: tauri android init --ci --skip-targets-install
+
+      - name: Prepare Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signing"
+          KEYSTORE="$RUNNER_TEMP/signing/cosrelight-release.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            PILOT="$ANDROID_KEYSTORE_PASSWORD"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/source.p12"
+            # The repository secret stores a PKCS#12 key. Convert it to JKS so
+            # apksigner and Gradle-compatible tooling can both consume it.
+            keytool -importkeystore \
+              -srckeystore "$RUNNER_TEMP/signing/source.p12" -srcstoretype PKCS12 -srcstorepass "$PILOT" \
+              -destkeystore "$KEYSTORE" -deststoretype JKS -deststorepass "$PILOT" -destkeypass "$PILOT" -noprompt >/dev/null
+            rm -f "$RUNNER_TEMP/signing/source.p12"
+            echo "Using persistent Android signing key from repository secrets."
+          else
+            PILOT="$(openssl rand -hex 20)"
+            echo "::add-mask::$PILOT"
+            keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$PILOT" -keypass "$PILOT" \
+              -alias cosrelight -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CosRelight, OU=Songxwn, O=CosRelight, L=Beijing, ST=Beijing, C=CN" >/dev/null 2>&1
+            echo "No Android signing secret configured; generated an ephemeral key for this build."
+          fi
+          ALIAS="$(keytool -list -keystore "$KEYSTORE" -storepass "$PILOT" 2>/dev/null | awk '/PrivateKeyEntry/{print $1; exit}')"
+          if [ -z "$ALIAS" ]; then ALIAS="cosrelight"; fi
+          echo "KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$PILOT" >> "$GITHUB_ENV"
+          echo "KEYSTORE_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+
+      - name: Build Android ARM64 release APK
+        working-directory: src-tauri
+        env:
+          CI: "true"
+        run: tauri android build --apk --target aarch64 --ci
+
+      - name: Align, sign and verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*universal/release/*.apk' -type f | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "No release APK was produced. Outputs:"
+            find src-tauri/gen/android/app/build/outputs -type f | sort | head -n 40
+            exit 1
+          fi
+          echo "Raw APK: $APK"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          echo "Build tools: $BUILD_TOOLS"
+          # 16 KB page alignment for native libraries (Android 15+ requirement),
+          # then 4-byte alignment for the rest of the archive entries.
+          "$BUILD_TOOLS/zipalign" -P 16 -f -p 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
+          OUT="dist/CosRelight_0.3.0_android-arm64.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" --ks-type JKS --ks-key-alias "$KEYSTORE_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \
+            --out "$OUT" "$RUNNER_TEMP/signing/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT" | head -n 24
+          echo "--- Native libraries in APK ---"
+          unzip -l "$OUT" | grep -E 'lib/.*\.so' || true
+          echo "--- 16 KB alignment check for native libraries ---"
+          "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$OUT" | grep -E 'lib/.*\.so' | tail -n 10 || true
+          echo "--- APK badging ---"
+          "$BUILD_TOOLS/aapt2" dump badging "$OUT" | head -n 8 || true
+          ls -lh dist
+
+      - name: Upload Android APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CosRelight-android-arm64
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows and Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: CosRelight-*
+          path: dist
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh dist
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*

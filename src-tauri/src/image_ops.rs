@@ -243,6 +243,32 @@ pub fn crop_to_aspect(
     }
 }
 
+/// Percentage of width/height kept by the optional "zoom in on subject" crop.
+/// 85% linear crop magnifies the subject by about 1.18x.
+pub const SUBJECT_ZOOM_PERCENT: u32 = 85;
+
+/// Crop the frame closer to its centre (or top/bottom according to `focus`) so
+/// the person appears larger. Horizontal position is always centred; `focus`
+/// only changes the vertical anchor. This keeps the same aspect ratio as the
+/// input frame, so it composes cleanly after `crop_to_aspect` and preserves
+/// same-crop before/after comparison.
+pub fn crop_subject_zoom(img: DynamicImage, focus: &str) -> DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    if w < 4 || h < 4 {
+        return img;
+    }
+    let pct = SUBJECT_ZOOM_PERCENT as u64;
+    let cw = (((w as u64 * pct + 50) / 100).clamp(1, w as u64)) as u32;
+    let ch = (((h as u64 * pct + 50) / 100).clamp(1, h as u64)) as u32;
+    let x = (w - cw) / 2;
+    let y = match focus.trim().to_lowercase().as_str() {
+        "top" => 0,
+        "bottom" => h - ch,
+        _ => (h - ch) / 2,
+    };
+    img.crop_imm(x, y, cw, ch)
+}
+
 /// Pick an OpenAI Images API size bucket. Current image models accept the
 /// 1024x1024 / 1024x1536 / 1536x1024 trio.
 pub fn size_for_ratio(rw: u32, rh: u32) -> &'static str {
@@ -343,6 +369,22 @@ mod tests {
         let (out, rect) = crop_to_ratio(img, 2, 3, "center");
         assert!(rect.is_none());
         assert_eq!((out.width(), out.height()), (1024, 1536));
+    }
+
+    #[test]
+    fn subject_zoom_crops_15_percent_with_focus_anchor() {
+        // x stores the source x coordinate, y stores the source y coordinate.
+        let img = DynamicImage::ImageRgb8(RgbImage::from_fn(100, 100, |x, y| Rgb([x as u8, y as u8, 0])));
+        let center = crop_subject_zoom(img.clone(), "center").to_rgb8();
+        assert_eq!((center.width(), center.height()), (85, 85));
+        assert_eq!(center.get_pixel(0, 0).0, [7, 7, 0]); // x = (100-85)/2 = 7, y = 7
+        let top = crop_subject_zoom(img.clone(), "top").to_rgb8();
+        assert_eq!(top.get_pixel(0, 0).0, [7, 0, 0]); // top anchoring keeps y = 0
+        let bottom = crop_subject_zoom(img, "bottom").to_rgb8();
+        assert_eq!(bottom.get_pixel(0, 0).0, [7, 15, 0]); // bottom anchoring: y = 100 - 85 = 15
+
+        let wide = crop_subject_zoom(DynamicImage::new_rgb8(1000, 800), "center");
+        assert_eq!((wide.width(), wide.height()), (850, 680));
     }
 
     #[test]
