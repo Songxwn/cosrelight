@@ -1,18 +1,18 @@
 # CosRelight 漫修
 
-**为漫展与 Cosplay 照片打造的 Windows AI 自动修图工作台** —— Rust + Tauri 2 + 外部图像大模型（New API）。
+**为漫展与 Cosplay 照片打造的 Windows + Android ARM64 AI 自动修图工作台** —— Rust + Tauri 2 + 外部图像大模型（New API / 阿里云百炼）。
 
-[![Build Windows x64](https://github.com/Songxwn/cosrelight/actions/workflows/build-windows.yml/badge.svg)](https://github.com/Songxwn/cosrelight/actions/workflows/build-windows.yml)
+[![Build Windows & Android](https://github.com/Songxwn/cosrelight/actions/workflows/build-windows.yml/badge.svg)](https://github.com/Songxwn/cosrelight/actions/workflows/build-windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Songxwn/cosrelight?color=ff6fae)](https://github.com/Songxwn/cosrelight/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-8f8cff.svg)](LICENSE)
 
-> **下载：** [最新 GitHub Release](https://github.com/Songxwn/cosrelight/releases/latest) —— 提供 NSIS 安装包（`*-setup.exe`，推荐）、MSI 安装包与免安装便携版 `portable.exe`，均为 `x86_64` Windows。
+> **下载：** [最新 GitHub Release](https://github.com/Songxwn/cosrelight/releases/latest) —— Windows x64 提供 NSIS 安装包（`*-setup.exe`，推荐）、MSI 安装包与免安装便携版 `portable.exe`；Android 提供 ARM64 APK（`*_android-arm64.apk`）。
 
 ![CosRelight 修图台](docs/screenshots/studio.png)
 
-CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/yeliannaa/natural-shaping) 的 Cosplay 修图方法论：**先定本轮目标与保护点，再做自然精修或高 P，最后用同裁剪对照验收**。它把「审片 → 方案 → 精修 → 验收」做成了可批量执行的桌面流水线，通过 **New API** 接入你自己的外部图像大模型（GPT Image、Gemini 图像模型、Qwen-Image-Edit、SeedEdit、Flux Kontext 等，取决于你的 New API 渠道）。
+CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/yeliannaa/natural-shaping) 的 Cosplay 修图方法论：**先定本轮目标与保护点，再做自然精修或高 P，最后用同裁剪对照验收**。它把「审片 → 方案 → 精修 → 验收」做成了可在 Windows 与 Android 上批量执行的工作流：既可以通过 **New API** 接入你自己的网关与外部图像大模型（GPT Image、Gemini 图像模型、Qwen-Image-Edit、SeedEdit、Flux Kontext 等），也可以直接选择 **阿里云百炼** 平台调用千问图像模型（qwen-image-3.0-pro / 2.0-pro 等）。
 
-高P 提供两种方向：**CG 电影感（默认）** 以参考照片中人物的脸为身份依据，把原片转成写实三维 CG 动画电影剧照——通透瓷肌、大眼双眼皮与成束睫毛、略挺鼻梁、清晰水光唇、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深；**无底线美颜** 则按摄影师明确授权，放开脸型与身材比例进行极致重塑。界面右上角「日志」实时显示与大模型的交互过程；主界面不展示你的 API 地址。
+高P 提供两种方向：**CG 电影感（默认）** 以参考照片中人物的脸为身份依据，把原片转成写实三维 CG 动画电影剧照——通透瓷肌、大眼双眼皮与成束睫毛、略挺鼻梁、清晰水光唇、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深；**无底线美颜** 则按摄影师明确授权，放开脸型与身材比例进行极致重塑。v0.3.0 新增 **「拉近人物 · 放大主体」** 选项（先裁近人物再送修，同裁剪对比依然成立）与 **多候选成片**（默认一次输出 2 张，可选 1–6 张，生成后在画面下方点选最满意的一张）。界面右上角「日志」实时显示与大模型的交互过程；主界面不展示你的服务地址。
 
 ---
 
@@ -22,12 +22,14 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - **方案卡先行**：四套方案（自然精修 / 高 P 成片 / 漫展净场 / 氛围感写真）每一步都内置「本轮目标、必须守住、明确避免」；高P 可选择 CG 电影感或无底线美颜，切换后方案卡同步变化。
 - **三套保真 + 高P 双契约**：自然精修、漫展净场、氛围感写真使用完整的身份/结构保护契约；高P 的 CG 电影感使用严格身份保真契约，无底线美颜使用明确授权的放开契约——不会互相污染。
-- **批量流水线**：多选或拖入原片 → 选方案 → 「同步全部」铺到整条队列 → 一键批量精修；随时可停止，已完成的成片不受影响。
-- **同裁剪对照**：先按选定画幅裁切再送修；修前预览与成片天然对齐，拖动中线即可核对眼型、嘴角、指尖与道具连接。
-- **模型交互日志**：实时展示提示词摘要、请求端点路径、模型、协议、重试、自动回退、响应耗时与保存结果；支持按当前照片筛选、复制、清空与本机历史恢复。
-- **隐私优先**：主界面只显示「New API 已配置 / 未配置」，不展示 API 地址；日志与错误信息自动隐藏 URL 与 `sk-` 密钥；API Key 存入 Windows 凭据管理器。
-- **双协议 New API**：同时支持 `/v1/images/edits` 与 `/v1/chat/completions` 两条图像链路，按模型自动选择，端点不匹配时自动回退。
-- **尽量用 Rust**：桌面端、相机 RAW 显影、New API 协议、日志、EXIF 方向、裁切缩放、预览、导出、配置与状态全部由 Rust 后端完成；前端为无构建步骤的原生 HTML/CSS/JS，安装包小、启动快。
+- **批量流水线**：多选或拖入原片 → 选方案 → 「同步全部」铺到整条队列 → 一键批量精修；随时可停止，已完成的成片不受影响。每张照片默认生成 **2 张候选成片**，可选 1–6 张，在候选条中点选最终成片。
+- **拉近人物 · 放大主体**：可选的修图选项；默认关闭以保留原构图，开启后先按裁切重心把画面裁到约 85%（人物放大约 18%），再按画幅送修，提示词同步要求模型保持这一更近构图。
+- **同裁剪对照**：先按选定画幅裁切（及可选的拉近人物）再送修；修前预览与成片天然对齐，拖动中线即可核对眼型、嘴角、指尖与道具连接。
+- **模型交互日志**：实时展示提示词摘要、候选生成进度、请求端点路径、模型、协议、重试、自动回退、响应耗时与保存结果；支持按当前照片筛选、复制、清空与本机历史恢复。
+- **隐私优先**：主界面只显示「New API / 百炼 已配置 / 未配置」，不展示服务地址；日志与错误信息自动隐藏 URL 与 `sk-` 密钥；Windows 版把两个平台的 API Key 分别存入 Windows 凭据管理器，Android 版存入应用私有配置。
+- **双平台接入**：**New API** 同时支持 `/v1/images/edits` 与 `/v1/chat/completions` 两条图像链路，按模型自动选择、端点不匹配时自动回退；**阿里云百炼** 使用 DashScope 原生多模态生成接口，一次请求可返回多张候选图，老模型不支持 `n>1` 时自动降级为逐张生成。
+- **Windows 与 Android ARM64**：同一套 Rust 后端与静态前端；Windows 提供安装包 / 便携版，Android 提供 arm64-v8a APK（底部导航 + 单列响应式布局 + 系统 SAF 文件选择器 + RAW 输入）。
+- **尽量用 Rust**：桌面端、Android 端、相机 RAW 显影、New API / 百炼协议、日志、EXIF 方向、裁切缩放、预览、导出、配置与状态全部由 Rust 后端完成；前端为无构建步骤的原生 HTML/CSS/JS，安装包小、启动快。
 
 ## 界面预览
 
@@ -43,11 +45,23 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 | --- | --- |
 | ![作品库](docs/screenshots/gallery.png) | ![使用指南](docs/screenshots/guide-details.png) |
 
-| New API 连接设置（仅设置弹窗显示地址） | 导出与高级设置 |
+| 接入设置（New API / 阿里云百炼） | 阿里云百炼平台设置 |
 | --- | --- |
-| ![设置](docs/screenshots/settings.png) | ![导出设置](docs/screenshots/settings-export.png) |
+| ![设置](docs/screenshots/settings.png) | ![百炼设置](docs/screenshots/settings-bailian.png) |
 
-> 截图使用浏览器预览模式（`ui/mock.js`）生成，示例照片来自参考项目的公开演示素材，详见 [docs/demo/README.md](docs/demo/README.md)。
+| 导出与高级设置 | 拉近人物 + 2 张候选成片（真实 WebView2 构建） |
+| --- | --- |
+| ![导出设置](docs/screenshots/settings-export.png) | ![拉近人物与候选成片](docs/screenshots/subject-zoom.png) |
+
+| 百炼 3 张候选成片 · 点选切换（真实 WebView2 构建） | Android 风格手机布局（390×844 浏览器视口） |
+| --- | --- |
+| ![百炼候选成片](docs/screenshots/bailian-candidates.png) | ![手机修图台](docs/screenshots/mobile-studio.png) |
+
+| 手机 · 候选成片与队列 | 手机 · 设置（阿里云百炼） |
+| --- | --- |
+| ![手机候选成片](docs/screenshots/mobile-candidates.png) | ![手机设置](docs/screenshots/mobile-settings-bailian.png) |
+
+> 截图使用浏览器预览模式（`ui/mock.js`）或真实 WebView2 构建产物 + 本地 mock 网关生成，示例照片来自参考项目的公开演示素材，详见 [docs/demo/README.md](docs/demo/README.md)。手机截图来自 390×844 浏览器视口，用于展示 Android 响应式布局，并非实体 Android 设备截图。
 
 ---
 
@@ -55,7 +69,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 修图工作台
 
-- **导入**：多选文件对话框、整窗拖放；支持 JPG / JPEG / PNG / WebP / BMP / TIFF / GIF，以及 29 种相机 RAW 扩展名（CR2 / CR3 / CRW / NEF / NRW / ARW / RAF / ORF / RW2 / PEF / DNG / SRW / 3FR / IIQ / X3F 等）。
+- **导入**：多选文件对话框、整窗拖放（Windows）；Android 使用系统 SAF 文件选择器（内容 URI 会按原文件名复制到应用私有缓存后导入）。支持 JPG / JPEG / PNG / WebP / BMP / TIFF / GIF，以及 29 种相机 RAW 扩展名（CR2 / CR3 / CRW / NEF / NRW / ARW / RAF / ORF / RW2 / PEF / DNG / SRW / 3FR / IIQ / X3F 等）。
 - **原片安全**：普通图片按 EXIF、相机 RAW 按 RAW 方向元数据自动摆正；原始文件原样复制为工作副本，**原片永不被改写**，成片始终另存。RAW 在本地由 Rust 显影为 8-bit sRGB 用于预览、送修与成片。
 - **四套内置方案（高P 含两种方向）**：
   | 方案 | 适合场景 | 核心动作 |
@@ -67,10 +81,50 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
   | 氛围感写真 | 外景、棚拍、角色叙事 | 柔光包裹、空气感与景深、按角色色板调色、不添无关元素 |
 - **高P 方向切换**：选中「高P 成片」后，在方案卡顶部切换「CG 电影感」/「无底线美颜」，会立即更新方案卡、提示词与日志记录的方向；支持「同步全部」铺到整队。
 - **补充要求**：每张照片可单独写，也可一键同步整条队列；提供「提亮脸部 / 压暗灯牌 / 去掉路人 / 保留道具 / 清理飞丝」快捷片段；会追加到高P 方向提示词之后，但不会覆盖当前方向的核心契约。
-- **画幅**：原幅、4:5、3:4、1:1、16:9、9:16；非原幅时可选裁切重心（居中 / 偏上 / 偏下），先裁切再送修，保证同裁剪对比。
-- **对照视图**：原图 / 对比 / 成片三态；可拖动中线、双击复位；失败时在画面底部显示可读原因并支持单张重试。
-- **队列与批量**：逐张执行、实时进度与计时、停止批量（会中止正在进行的 HTTP 请求）、失败项定位、从队列移除（不删除成片与原始文件）。
-- **自动保存与版本记录**：成片按 `{原名}_CosRelight_{方案}_{时间戳}.{jpg|png}` 保存到成片目录，同名自动追加序号；每次精修都会追加到该照片的版本记录。
+- **画幅与拉近人物**：原幅、4:5、3:4、1:1、16:9、9:16；裁切重心可选居中 / 偏上 / 偏下。开启「拉近人物 · 放大主体」后，先按画幅与重心裁切，再把画面裁到约 85%（人物放大约 18%）；裁切重心在拉近时也控制纵向锚点，修前与成片始终同裁剪。
+- **输出张数（默认 2 张）**：在「成片设置」选择 1–6 张候选；每张候选都单独请求模型并计费。完成后画面下方出现「候选成片」条，缩略图 + 尺寸 + 序号，一键点选切换；选中的候选同步为成片路径、after 预览与作品库封面，并持久化到 `library.json`。
+- **对照视图**：原图 / 对比 / 成片三态；可拖动中线、双击复位；失败时在画面底部显示可读原因并支持单张重试。候选 >1 时角标显示「候选 1/N」。
+- **队列与批量**：逐张执行、实时进度与计时、停止批量（会中止正在进行的 HTTP 请求并丢弃本轮未完成的候选）、失败项定位、从队列移除（不删除成片与原始文件）。
+- **自动保存与版本记录**：单张候选按 `{原名}_CosRelight_{方案}_{时间戳}.{jpg|png}` 保存；多张候选追加 `_1`、`_2`… 后缀，同名自动追加序号。每张候选都会追加到该照片的版本记录，最新一轮候选独立保存在 `candidates` 列表中。
+
+### 拉近人物与多候选成片（v0.3.0）
+
+| 拉近人物 + 2 张候选（New API） | 3 张候选 + 候选条（阿里云百炼） |
+| --- | --- |
+| ![拉近人物与候选成片](docs/screenshots/subject-zoom.png) | ![百炼候选成片](docs/screenshots/bailian-candidates.png) |
+
+> 上图为真实 WebView2 构建产物 + 本地 mock 网关的验证截图，成片画面由 mock 返回示例图，仅用于验证构图裁切、候选生成、点选切换与界面链路。
+
+- **拉近人物 · 放大主体**：位于「成片设置」中的开关，默认关闭。开启后后端 `crop_subject_zoom` 先按裁切重心从当前画幅中裁出约 85% 的中心/上/下锚点窗口（线性放大 1/0.85 ≈ 1.18 倍），再按「发送给模型的长边」压缩上传；New API 提示词追加 `SUBJECT SCALE (mandatory)` 要求模型保持更近构图、不拉远不重新裁切；百炼精简中文提示词包含「人物已预先拉近放大」。修前预览与成片使用同一拉近构图。
+- **输出张数**：默认 **2 张**，可选 1–6 张，与「同步全部」联动。**New API** 的 Images / Chat 两种协议都按候选逐张请求（每次 `n=1`），兼容只支持单图的网关与模型；若后续候选失败，已成功的候选会保留并记录警告，全部失败才判定失败。**阿里云百炼** 首次请求直接发送 `parameters.n = 输出张数`（qwen-image 2.0/2.1/3.0 系列支持 1–6 张），一次请求返回多张；若老模型返回 `n must be 1` 等参数拒绝，会自动改为逐张 `n=1` 请求补齐。
+- **候选条**：即使刷新页面或重启 exe 后，候选列表、选中序号、每张候选的缩略图（保存于 `previews/{id}_cand_{i}_thumb.jpg`）、成片路径都会恢复。`select_candidate` 命令从所选候选文件重新生成 after 预览与作品库缩略图并落盘。
+- **取消语义**：精修中途停止会中止在途请求并丢弃本轮尚未保存的候选，照片恢复为待修；之前已完成的成片与历史版本不受影响。
+
+### 阿里云百炼平台（v0.3.0）
+
+- 在「设置 → 修图平台」选择 **阿里云百炼**，填写服务地址与百炼 API Key。默认服务地址 `https://dashscope.aliyuncs.com`；也支持新加坡 `https://dashscope-intl.aliyuncs.com` 或业务空间专属域名 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com` / `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com`（推荐，按阿里云文档可获得更好稳定性）。可直接粘贴域名、`/api/v1`、`/compatible-mode/v1` 或完整多模态生成端点，程序会自动规范化。
+- **调用接口**：`POST {base}/api/v1/services/aigc/multimodal-generation/generation`
+  - Header：`Authorization: Bearer <API Key>`、`Content-Type: application/json`。
+  - Body：`model` + `input.messages[0].content = [{image: "data:image/jpeg;base64,..."}, {text: "..."}]` + `parameters: { n, size: "1024*1536", watermark: false, prompt_extend: false }`；`n` 为输出张数（1–6），`prompt_extend=false` 避免详细修图指令被改写。
+  - 上传 JPEG 长边按设置压缩；百炼要求单图 ≤10 MB，超出时会自动再缩到 3072 / 2048 长边并降低质量，仍超出则给出中文错误。
+  - 响应 `output.choices[0].message.content[].image` 为临时图片 URL（有效期 24 小时）；后端立即下载并保存，下载结果 URL 时不携带 API Key。
+- **中文精简提示词**：百炼使用 `presets::build_bailian_prompt`，把方案目标 / 必须守住 / 避免项（高P 按 CG / 无底线方向切换）、画幅、拉近人物与摄影师补充要求压缩成约 600–1500 字符的中文提示词，适配 qwen-image 的 Token 上限（2.0 系列 1300 Token，3.0 系列最高 4.5k Token）；补充要求优先保留，末尾构图要求不会被截断。
+- **模型**：内置快捷项 `qwen-image-3.0-pro`（默认）、`qwen-image-3.0`、`qwen-image-2.1-pro`、`qwen-image-2.1-turbo`、`qwen-image-2.0-pro`、`qwen-image-2.0`，可直接输入其他百炼模型 ID。点「加载百炼图像模型」会请求 `GET /api/v1/models?capabilities=IG&page_size=100` 并合并在线返回的图像模型；若该域名不支持模型管理接口，会自动改用 `/compatible-mode/v1/models` 验证鉴权并保留内置图像模型清单。
+- **测试连接**：只读模型列表验证 Key，不生成图片、不消耗生图额度；当前模型不在列表但属于内置百炼图像模型时仍提示可用。
+- **与 New API 配置互不覆盖**：两个平台各自保存 Base URL、模型与 Key（Windows 凭据管理器分别为 `CosRelight.newapi` 与 `CosRelight.bailian`；Android/Linux 为 `api_key_fallback` 与 `api_key_fallback_bailian`）。在设置里切换平台会载入各自保存的值，未保存的草稿在本次弹窗内切换时也会保留。
+
+### Android ARM64（v0.3.0）
+
+| 手机修图台（390×844） | 手机 · 候选成片与队列 | 手机 · 设置（百炼） |
+| --- | --- | --- |
+| ![手机修图台](docs/screenshots/mobile-studio.png) | ![手机候选成片](docs/screenshots/mobile-candidates.png) | ![手机设置](docs/screenshots/mobile-settings-bailian.png) |
+
+- **构建产物**：`CosRelight_0.3.0_android-arm64.apk`，仅包含 `arm64-v8a`（`lib/arm64-v8a/libcosrelight_lib.so`），最低 Android 7.0（API 24），targetSdk 37；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。
+- **签名**：仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12 签名密钥）与 `ANDROID_KEYSTORE_PASSWORD` 保存固定签名密钥，后续版本可覆盖升级；若 Secrets 未配置，CI 会临时生成一次性密钥并在日志中说明（此时跨版本升级需先卸载旧版）。
+- **移动端界面**：`max-width: 900px` 断点把左侧导航变为底部固定导航（修图台 / 作品库 / 指南 / 设置），顶栏吸顶并隐藏次要按钮文字；修图台改为单列（舞台 → 候选条 → 队列 → 成片设置），查看器高度自适应，弹窗为底部抽屉式，设置表单、使用指南、作品库与日志抽屉均适配窄屏与安全区（`env(safe-area-inset-*)`）；无横向溢出。
+- **文件导入**：Android 使用 `tauri-plugin-android-fs` 的 Storage Access Framework 选择器（`*/*`，保证 CR2 / NEF 等 RAW 也能选到），通过 `get_name` 取原始文件名、`open_file_readable` 读取内容 URI，复制到应用私有 `picked/` 缓存后按原文件名导入；导入结束即清理缓存。
+- **成片与本地数据**：Android 默认成片目录为应用专属外部目录 `Android/data/com.songxwn.cosrelight/files/Pictures/CosRelight`（无需存储权限，可在应用内作品库查看，或连接电脑 / 文件管理器取出）；设置中该目录只读显示。「打开成片目录 / 在资源管理器中显示」在 Android 上隐藏。API Key 保存在应用私有配置（`config.json` 的 fallback 字段，位于应用沙箱内），不写入日志。
+- **已知边界**：CI 中没有实体 Android 设备或模拟器，因此 APK 的构建、签名、v2/v3 校验、`arm64-v8a` 原生库与 16 KB 对齐已自动验证，UI 在 390×844 移动视口完成浏览器自动化验证，但 **系统 SAF 选择器、真实 Android WebView 启动与真机性能尚未在实体设备上实测**；建议安装后先用 1 张照片试跑。Android release 按 Tauri 默认禁止明文 HTTP 流量，New API / 百炼请使用 HTTPS 地址。
 
 ### 相机 RAW 输入（v0.2.0）
 
@@ -117,37 +171,40 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 - 精修时主屏默认显示 HUD 实时日志；右上角「日志」按钮（快捷键 `Ctrl + L`）随时打开完整日志抽屉，用于按当前照片筛选、回看历史、复制与清空。
 - 记录内容：
-  - `开始`：方案、高P 方向、原片/送修/上传尺寸、导出设置、模型、协议；
-  - `提示词`：编译后字符数、采用的契约类型、补充要求字符数与提示词前 320 字摘要；
-  - `请求`：`POST /v1/images/edits` 或 `POST /v1/chat/completions`、模型、`size` 或 `modalities`、上传体积、提示词字符数与等待状态；
-  - `重试`：`size` 被拒后去掉参数重试、`modalities` 被拒后去掉字段重试；
-  - `回退`：协议或端点不匹配时切换另一协议的原因；
-  - `响应`：HTTP 200、图片来源方式（base64 直出 / data URL / 图片 URL 下载）、图片体积、耗时；
-  - `整理` / `保存` / `完成`：实际协议、模型原始返回与成片尺寸、成片文件名、版本数与总耗时；
-  - `失败` / `已停止`：错误原因与取消说明；`连接测试` 与 `模型列表` 也会记录。
+  - `开始`：方案、高P 方向、是否拉近人物、候选张数、原片/送修（含 85% 拉近）/上传尺寸、导出设置、平台、模型、协议；
+  - `提示词`：编译后字符数、采用的契约类型、平台、补充要求字符数与提示词前 320 字摘要；
+  - `候选`：多候选时显示「开始生成候选成片 i/N」；后续候选失败时显示保留数量与原因；
+  - `请求`：New API 的 `POST /v1/images/edits` 或 `POST /v1/chat/completions`，或百炼的 `POST /api/v1/services/aigc/multimodal-generation/generation`（模型、`n`、`size=宽*高`、`prompt_extend=false`、`watermark=false`）、上传体积、提示词字符数与等待状态；
+  - `重试`：`size` 被拒后去掉参数重试、`modalities` 被拒后去掉字段重试、百炼 `n>1` 被拒后切换逐张候选请求；
+  - `回退`：New API 协议或端点不匹配时切换另一协议的原因；
+  - `响应`：HTTP 200、候选进度 `i/N`、图片来源方式（base64 直出 / data URL / 图片 URL 下载）、图片体积、耗时；
+  - `整理` / `保存` / `完成`：实际协议、候选总数与已选项、模型原始返回与成片尺寸、每张候选文件名、版本数与总耗时；
+  - `失败` / `已停止`：错误原因与取消说明；`连接测试` 与 `模型列表` 也会记录（百炼使用「百炼连接测试」「百炼图像模型列表」文案）。
 - 支持「全部 / 当前照片」筛选、长详情点击展开、复制全部日志、清空日志。日志实时通过 Tauri 事件流推送，并追加写入应用数据目录下的 `interaction.log.jsonl`（自动轮转，最多保留约 200–400 条，重启后恢复）。
 - **隐私**：日志不含 Base URL、完整请求 URL、API Key 或 Authorization 头；前后端双重脱敏，把任何 `http(s)://...` 与 `sk-...` 替换为 `[地址已隐藏]` / `[Key已隐藏]`。
 
 ### 隐私：主界面不显示 API 地址
 
-- 主界面右上角只显示「New API 已配置」或「New API 未配置」状态胶囊，不显示域名、IP、端口或路径；API 地址只在「设置」弹窗的 Base URL 输入框中出现。
-- 使用指南中的示例改为占位符 `https://你的-New-API-域名`；错误消息不再拼接 reqwest 原始错误里的请求 URL。
-- 日志与复制出的日志文本在 Rust 后端和前端各做一次脱敏；API Key 只存入 Windows 凭据管理器，不写入 `config.json`、不进入日志。
+- 主界面右上角只显示「New API 已配置 / 未配置」或「百炼 已配置 / 未配置」状态胶囊，不显示域名、IP、端口或路径；服务地址只在「设置」弹窗的输入框中出现。
+- 使用指南中的示例改为占位符 `https://你的-New-API-域名` 与百炼默认/业务空间域名；错误消息不再拼接 reqwest 原始错误里的请求 URL 或百炼接口地址。
+- 日志与复制出的日志文本在 Rust 后端和前端各做一次脱敏；Windows 版 API Key 只存入 Windows 凭据管理器（两个平台分别存储），不写入 `config.json`、不进入日志；Android 版保存在应用沙箱内的应用私有配置，同样不进入日志。
 
 ### 导出与本地数据
 
 - 成片格式：JPG（质量 80–100 可调）或 PNG。
 - 成片尺寸：模型原尺寸（推荐）、匹配原图像素、2K 长边（2048）、3K 长边（3072）。
-- 上传前长边：1024 / 1536（默认）/ 2048，原片（普通图片按 EXIF、相机 RAW 按 RAW 方向元数据）会先摆正、按画幅裁切，再等比压缩为高质量 JPG 上传。
+- 上传前长边：1024 / 1536（默认）/ 2048，原片（普通图片按 EXIF、相机 RAW 按 RAW 方向元数据）会先摆正、按画幅裁切（可选再拉近到 85%），再等比压缩为高质量 JPG 上传；百炼图片超过 10 MB 时会自动再压缩。
+- 默认输出张数：**2 张候选**（可选 1–6 张）；单张候选文件名 `{原名}_CosRelight_{方案}_{时间戳}.{jpg|png}`，多张候选追加 `_1`、`_2`…。
 - 本地默认目录：
-  - 成片：`%USERPROFILE%\Pictures\CosRelight`
-  - 应用数据：Tauri 应用数据目录（通常为 `%APPDATA%\com.songxwn.cosrelight`），包含 `config.json`、`library.json`、`interaction.log.jsonl`、`originals/`、`previews/`。
-- API Key 存入 **Windows 凭据管理器**（服务名 `CosRelight.newapi`）；若系统凭据库不可用，才回退到本机应用数据目录下的配置文件中。
-- 队列、选项与历史在重启后恢复；上次意外中断的「处理中」照片会自动恢复为待修。
+  - Windows 成片：`%USERPROFILE%\Pictures\CosRelight`
+  - Android 成片：`Android/data/com.songxwn.cosrelight/files/Pictures/CosRelight`（应用专属外部目录）
+  - Windows 应用数据：Tauri 应用数据目录（通常为 `%APPDATA%\com.songxwn.cosrelight`），包含 `config.json`、`library.json`、`interaction.log.jsonl`、`originals/`、`previews/`（含候选缩略图 `{id}_cand_{i}_thumb.jpg`）；Android 为应用私有数据目录。
+- Windows API Key 存入 **Windows 凭据管理器**：New API 为服务名 `CosRelight.newapi`、百炼为 `CosRelight.bailian`（用户名均为 `api_key`）；若系统凭据库不可用，才回退到本机配置。Android 与 Linux 无桌面凭据库，直接保存在应用私有配置的 `apiKeyFallback` / `apiKeyFallbackBailian` 字段中。
+- 队列、选项、候选列表、选中候选与历史在重启后恢复；上次意外中断的「处理中」照片会自动恢复为待修。
 
 ### 设置保存与 API Key 状态（v0.1.3）
 
-- **关闭即保存**：设置窗口内任何修改都会被标记为「有未保存的更改」。点击「关闭」、右上角 `X`、按 `Esc` 或点击遮罩关闭时，如果表单通过校验，会自动调用保存并提示「设置已保存到本机，重启应用后仍然有效」；如果校验不通过（例如 Base URL 为空），窗口会保持打开并定位到错误字段，不会丢失输入。
+- **关闭即保存**：设置窗口内任何修改都会被标记为「有未保存的更改」。点击「关闭」、右上角 `X`、按 `Esc` 或点击遮罩关闭时，如果表单通过校验，会自动调用保存并提示「设置已保存到本机，重启应用后仍然有效」；如果校验不通过（例如服务地址为空或新平台尚未填写 Key），窗口会保持打开并定位到错误字段，不会丢失输入。切换「修图平台」同样属于未保存修改，可通过「放弃更改」丢弃。
 - **回车保存**：在 Base URL、API Key、模型、超时等输入框或下拉框中按 `Enter` 可直接保存并关闭。
 - **放弃更改**：存在未保存修改时，底部会出现「放弃更改」链接，点击可丢弃本次编辑。
 - **API Key 状态一目了然**：
@@ -157,24 +214,39 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
   - `● 保存后将清除已保存的 Key`：已点击「清除已保存的 Key」；单独清除 Key 现在可以直接保存，不需要同时填写新 Key。
 - **修复边界缺陷**：此前同时执行「清除旧 Key + 输入新 Key」时，后端会清除旧 Key 却忽略新 Key；v0.1.3 改为先清除再写入新 Key，并同步修正前端校验与模拟后端。
 
-### New API 接入
+### 接入平台：New API 与阿里云百炼（v0.3.0）
 
-在「设置 → New API 连接」中填写：
+在「设置 → 修图平台」选择 **New API / One API** 或 **阿里云百炼**。两个平台各有一套保存的 Base URL、模型与 API Key，切换平台不会覆盖另一平台的配置。
 
-| 字段 | 说明 |
-| --- | --- |
-| Base URL | `https://your-newapi.example.com`、`http://192.168.1.20:3000`，带不带 `/v1` 均可；甚至可直接粘贴 `.../v1/images/edits`，程序会自动规范化 |
-| API Key | New API 令牌（`sk-...`）；测试连接与拉取模型可先用表单里的新 Key，保存后才落盘 |
-| 修图模型 | 可手动输入，也可点「拉取令牌下的模型」从 `GET /v1/models` 读取并点选推荐项 |
-| 接口协议 | `自动推荐`（默认）/ `Images API` / `Chat 兼容` |
-| 单张请求超时 | 30–900 秒，默认 300 秒 |
+| 字段 | New API | 阿里云百炼 |
+| --- | --- | --- |
+| 服务地址 | `https://your-newapi.example.com`、`http://192.168.1.20:3000`，带不带 `/v1` 均可；可直接粘贴 `.../v1/images/edits`，程序会自动规范化 | `https://dashscope.aliyuncs.com`（默认）、`https://dashscope-intl.aliyuncs.com`，或业务空间专属域名 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`；可粘贴 `/api/v1`、`/compatible-mode/v1` 或完整生成端点，自动规范化 |
+| API Key | New API 令牌（`sk-...`）；测试连接与拉取模型可先用表单里的新 Key，保存后才落盘到 `CosRelight.newapi` | 百炼 API Key（同一地域、同一业务空间）；写入 `CosRelight.bailian` |
+| 修图模型 | 手动输入或点「拉取令牌下的模型」从 `GET /v1/models` 读取 | 默认 `qwen-image-3.0-pro`；内置 6 个快捷项，也可手动输入；「加载百炼图像模型」合并在线模型列表 |
+| 接口协议 | `自动推荐`（默认）/ `Images API` / `Chat 兼容` | 固定使用 DashScope 原生多模态生成接口 |
+| 测试连接 | 只读 `GET /v1/models` | 只读 `GET /api/v1/models?capabilities=IG&page_size=100`，失败时回退 `/compatible-mode/v1/models` |
+| 单张请求超时 | 30–900 秒，默认 300 秒 | 同左 |
+
+> 百炼的北京与新加坡地域拥有独立的 API Key 与请求地址，不可混用；使用业务空间专属域名时请填写对应的 Workspace ID。
+
+**阿里云百炼请求细节**
+
+- `POST {base}/api/v1/services/aigc/multimodal-generation/generation`；`model` 为百炼模型 ID（如 `qwen-image-3.0-pro`、`qwen-image-2.0-pro`、`qwen-image-3.0`）。
+- `input.messages` 仅一条 `user` 消息，`content` 为 `[{ "image": "data:image/jpeg;base64,..." }, { "text": "<中文精简提示词>" }]`。
+- `parameters`：`n` = 输出张数（1–6）、`size` = `1024*1536` / `1536*1024` / `1024*1024`（按目标画幅方向）、`watermark: false`、`prompt_extend: false`。不开启提示词智能改写，避免身份保护与构图指令被覆盖。
+- 响应图片 URL 仅 24 小时有效，后端会立即下载；返回码非 2xx 或 JSON 中 `code` 非空时给出中文错误并保留截断后的上游信息；401/403 不会重复请求计费。
+- 若模型只支持单图（返回 400/422 且错误为 `n must be 1` 等参数错误），自动改为逐张 `n=1` 请求并补齐候选；若某张候选失败，已成功候选保留并在日志中警告。
+
+**New API 接入细节**
+
+在「设置 → 修图平台 → New API / One API」中填写服务地址、API Key 与模型；协议与超时说明如下。
 
 **协议细节**
 
-- **Images API**：`POST {root}/v1/images/edits`，`multipart/form-data` 字段为 `model`、`prompt`、`n=1`、`size` 与 `image`（上传前转为 JPEG）。
+- **Images API**：`POST {root}/images/edits`（`root` 已含 `/v1`），`multipart/form-data` 字段为 `model`、`prompt`、`n=1`、`size` 与 `image`（上传前转为 JPEG）。输出 N 张候选时逐张候选发起 N 次请求。
   - `size` 按目标画幅方向取 `1024x1024` / `1024x1536` / `1536x1024`；若网关返回 400/422 且明确指出尺寸参数问题，会自动去掉 `size` 重试一次。
   - 兼容 `data[0].b64_json` 与 `data[0].url`（URL 会用同一 Bearer 令牌下载）；`data` 为对象或数组均可。
-- **Chat 兼容**：`POST {root}/v1/chat/completions`，`messages` 中放 `text` 与 `image_url`（data URL），`stream=false`，并附带 `modalities:["image","text"]`；若网关因 `modalities` 返回 400/422，会自动去掉该字段重试一次。
+- **Chat 兼容**：`POST {root}/chat/completions`，`messages` 中放 `text` 与 `image_url`（data URL），`stream=false`，并附带 `modalities:["image","text"]`；若网关因 `modalities` 返回 400/422，会自动去掉该字段重试一次；输出 N 张候选时同样逐张请求。
   - 解析 `choices[].message.images[].image_url.url`、`choices[].message.content` 字符串或数组中的 `image_url` / base64 源、Markdown 图片、`data:image/...;base64,...`，也兼容返回 Images 风格 `data` 的中转。
 - **自动推荐与回退**：模型名包含 `gemini` / `banana` 时先试 Chat，其余先试 Images；仅在 404/405，或 400/422 且错误文本指向端点/协议不支持（如 `not supported`、`unsupported`、`无可用渠道`、`image_url`、`modalities` 等）时切换另一协议。
   - **401 / 403 / 429 / 5xx / 超时不会触发第二次请求**，避免重复计费。
@@ -197,31 +269,38 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 ### 1. 安装
 
-从 [Releases](https://github.com/Songxwn/cosrelight/releases/latest) 下载任一 Windows x64 产物：
+从 [Releases](https://github.com/Songxwn/cosrelight/releases/latest) 下载对应平台的产物：
 
-- `CosRelight_0.2.0_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
-- `CosRelight_0.2.0_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.2.0_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+**Windows x64**
 
-系统要求：Windows 10 / 11 x64；可访问你的 New API 服务。安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源并选择「仍要运行」。
+- `CosRelight_0.3.0_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
+- `CosRelight_0.3.0_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.3.0_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
-> 构建完全在 **GitHub Actions 的 `windows-latest`** 上完成，本地不参与编译。
+**Android ARM64**
 
-### 2. 配置 New API
+- `CosRelight_0.3.0_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
 
-1. 打开应用右上角「设置」。
-2. 填写 Base URL 与 API Key，点击「测试连接」（只调用 `/v1/models`，不消耗生图额度）。
-3. 点击「拉取令牌下的模型」，从推荐项里选择修图模型（或手动输入）；协议保持「自动推荐」。
-4. 按需修改成片目录、格式、尺寸与上传长边。点击「保存设置」、按回车、点击「关闭」，或直接按 `Esc` / 点遮罩关闭窗口，都会自动保存已修改且通过校验的设置。API Key 状态会明确显示「已保存 / 未保存 / 将保存新 Key / 将替换为新 Key」；已保存的 Key 出于安全不回显，留空表示保持不变。如需清除 Key，点击「清除已保存的 Key」后关闭即可；也可在清除后直接输入新 Key 完成替换。
+Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或阿里云百炼。Windows 安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源与 SHA-256 后选择「仍要运行」。Android APK 使用仓库固定的发布签名密钥签名（v2 + v3 方案验证通过），首次安装同样需要确认系统未知来源提示。
+
+> 构建完全在 **GitHub Actions** 上完成（Windows 使用 `windows-latest`，Android 使用 `ubuntu-latest`），本地不参与编译。
+
+### 2. 配置接入平台（New API 或阿里云百炼）
+
+1. 打开应用右上角（Android 为底部导航「设置」或顶栏齿轮）「设置」。
+2. 在「修图平台」选择 **New API / One API** 或 **阿里云百炼**。
+   - **New API**：填写 Base URL（如 `https://your-newapi.example.com`）与令牌 Key，点「测试连接」（只读取 `/v1/models`，不消耗生图额度），再点「拉取令牌下的模型」选择模型；协议保持「自动推荐」。
+   - **阿里云百炼**：填写服务地址（默认 `https://dashscope.aliyuncs.com`，推荐业务空间专属域名）与百炼 API Key，点「测试连接」验证鉴权，再点「加载百炼图像模型」或直接选择 `qwen-image-3.0-pro` / `qwen-image-2.0-pro` 等快捷项。
+3. 按需修改成片目录（Android 为只读的应用专属目录）、格式、尺寸与上传长边。点击「保存设置」、按回车、点击「关闭」，或直接按 `Esc` / 点遮罩关闭窗口，都会自动保存已修改且通过校验的设置。API Key 状态会明确显示「已保存 / 未保存 / 将保存新 Key / 将替换为新 Key」；已保存的 Key 出于安全不回显，留空表示保持不变。如需清除 Key，点击「清除已保存的 Key」后关闭即可；也可在清除后直接输入新 Key 完成替换。
 
 ### 3. 开始返图
 
-1. 在修图台点击「选择原片」，或把多张图片直接拖入窗口。
-2. 在右侧选择方案，按需填写「补充要求」。选择「高P 成片」时，在方案卡顶部选择「CG 电影感」（默认）或「无底线美颜」。需要整场统一风格时保持「同步全部」开启；要逐张定制时关闭它。
-3. 选择画幅（非原幅时可选裁切重心），点击「批量精修全部」或「仅修当前照片」。
-4. 点击精修后主画面会直接进入「AI 精修 HUD」：实时显示提示词、请求、重试、回退、响应耗时与保存过程，四阶段轨道与计时同步推进；也可点 HUD 的「展开日志」或右上角「日志」查看完整日志。日志不会显示你的 API 地址或密钥。
-5. 精修完成后拖动画面中线对比原图与成片，重点检查：**眼型与眼神、嘴角与笑容、手指数量与握点、发饰/武器/服装纹样、服装文字与 Logo、鞋跟与地面接触**。
-6. 成片已自动保存在成片目录；在「作品库」可以回看、回到修图台对比，或直接在资源管理器中定位文件。
+1. 在修图台点击「选择原片」/「导入原片」，或把多张图片直接拖入窗口（Windows）。Android 使用系统文件选择器，可多选图片与相机 RAW。
+2. 在右侧（Android 向下滚动）选择方案，按需填写「补充要求」。选择「高P 成片」时，在方案卡顶部选择「CG 电影感」（默认）或「无底线美颜」。需要整场统一风格时保持「同步全部」开启；要逐张定制时关闭它。
+3. 在「成片设置」选择画幅与裁切重心；按需打开「拉近人物 · 放大主体」；在「输出张数」选择 1–6 张（**默认 2 张**，每张候选单独计费）。点击「批量精修全部」或「仅修当前照片」。
+4. 点击精修后主画面会直接进入「AI 精修 HUD」：实时显示提示词、候选进度、请求、重试、回退、响应耗时与保存过程，四阶段轨道与计时同步推进；也可点 HUD 的「展开日志」或右上角「日志」查看完整日志。日志不会显示你的服务地址或密钥。
+5. 精修完成后，若生成多张候选，在画面下方的「候选成片」条点选最满意的一张；拖动画面中线对比原图与成片，重点检查：**眼型与眼神、嘴角与笑容、手指数量与握点、发饰/武器/服装纹样、服装文字与 Logo、鞋跟与地面接触**。
+6. 选中的成片已自动保存在成片目录并同步到作品库；在「作品库」可以回看、回到修图台对比，Windows 上可直接在资源管理器中定位文件。
 
 **快捷键**：`Ctrl + O` 导入原片 · `←` / `→` 切换队列照片 · `Ctrl + Enter` 批量精修 · `Ctrl + L` 打开 / 收起模型交互日志 · `Ctrl + ,` 打开设置 · `Esc` 关闭弹窗或日志。
 
@@ -232,22 +311,38 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 工作流：[`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)
 
 - **触发**：
-  - push 到 `main`：运行单元测试 → 构建 NSIS + MSI + 便携版 → 上传为工作流产物 `CosRelight-windows-x64`；
-  - push `v*` 标签（如 `v0.2.0`）：在以上步骤之后，自动创建 GitHub Release 并附上全部安装包；
+  - push 到 `main`：并行运行 Windows 与 Android 任务，分别上传工作流产物 `CosRelight-windows-x64` 与 `CosRelight-android-arm64`；
+  - push `v*` 标签（如 `v0.3.0`）：两个构建任务都成功后，`release` 任务下载并合并两边产物，自动创建 GitHub Release 并附上全部安装包与 APK；
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
-- **运行环境**：`windows-latest`，Rust stable + `x86_64-pc-windows-msvc`，Tauri CLI 2（仅作为打包 CLI，通过 npm 全局安装）。
-- **流程**：
-  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（三套保真契约、高P CG 身份保真契约、高P 无底线授权契约、日志脱敏与轮转、Base URL 规范化、New API 响应解析、画幅裁切、缩放、Base64、预览序列化、相机 RAW 扩展名识别与损坏文件错误隔离等）。
+- **运行环境**：Windows 任务使用 `windows-latest` + Rust stable (`x86_64-pc-windows-msvc`)；Android 任务使用 `ubuntu-latest` + Rust stable (`aarch64-linux-android`) + 预装 Android SDK / NDK 27 + JDK 17；Tauri CLI 2 仅作为打包 CLI 通过 npm 全局安装。
+- **Windows 流程**：
+  1. `cargo test --lib --target x86_64-pc-windows-msvc`：运行 Rust 单元测试（方案契约、日志脱敏与轮转、URL 规范化、New API / 百炼响应解析、百炼请求构造、画幅裁切、拉近人物裁切、Base64、预览序列化、候选缩略图剥离、RAW 扩展名识别与损坏文件错误隔离等）。
   2. `tauri build --target x86_64-pc-windows-msvc`：编译 Rust release 二进制，并用 Tauri Bundler 生成 NSIS 与 MSI 安装包。
   3. 收集 `*-setup.exe`、`*.msi`，并把 `cosrelight.exe` 复制为 `CosRelight_<版本>_x64_portable.exe`。
-  4. 上传工作流 artifact；版本标签时通过 `softprops/action-gh-release` 发布 Release。
-- **版本号位置**：`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与工作流中便携版文件名里的版本需同步更新。
+- **Android 流程**：
+  1. `tauri android init --ci --skip-targets-install` 生成 Android Studio 工程，并用 `tauri icon icons/icon.png` 写入启动图标。
+  2. 从仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12）与 `ANDROID_KEYSTORE_PASSWORD` 还原固定发布签名密钥并转换为 JKS；未配置 Secrets 时临时生成一次性 JKS 作为回退。
+  3. `tauri android build --apk --target aarch64 --ci` 编译 `aarch64-linux-android` release `.so` 并打包 universal APK（仅 arm64-v8a）。
+  4. `zipalign -P 16 -f 4` 对齐后由 `apksigner` 使用 v2/v3 方案签名，`apksigner verify --verbose --print-certs` 验证，再检查 `lib/arm64-v8a/libcosrelight_lib.so`、16 KB 对齐与 `aapt2 dump badging`，收集为 `CosRelight_<版本>_android-arm64.apk`。
+- **版本号位置**：`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`ui/app.js` / `ui/mock.js` 默认版本，以及工作流中便携版与 APK 文件名里的版本需同步更新（Android `versionCode` 由 Tauri 按版本号自动推导）。
 
-无需在本地安装 Rust 或 Node，也不需要本地打包。
+无需在本地安装 Rust、Node、Android SDK 或 JDK，也不需要本地打包。
 
 ### 验证记录
 
-- **GitHub Actions（Windows x64）**：`cargo test --lib` 全部通过（含高P 双方向提示词与日志脱敏/轮转测试，以及 RAW 扩展名识别、选择器列表去重与损坏 RAW 文件错误隔离测试），NSIS / MSI / portable 构建成功。
+- **GitHub Actions（v0.3.0，Windows + Android）**：
+  - Windows 任务：`cargo test --lib` 全部通过（含新增的配置双平台 / 分平台 Key 回退、百炼请求载荷 / 多图响应 / 错误解析、百炼中文提示词预算、拉近人物 85% 裁切锚点、候选缩略图落盘与剥离等测试），NSIS / MSI / portable 构建成功。
+  - Android 任务：`tauri android build --apk --target aarch64` 成功；APK 约 18 MB，`package com.songxwn.cosrelight`、`versionName 0.3.0`、`versionCode 3000`、`targetSdkVersion 37`，仅包含 `lib/arm64-v8a/libcosrelight_lib.so`；`zipalign -P 16` 对齐检查通过，`apksigner verify` 确认 **APK Signature Scheme v2 + v3** 均验证通过并使用仓库固定签名密钥。
+- **v0.3.0 浏览器交互与移动视口验证（`ui/mock.js` + Microsoft Edge）**：
+  - **桌面 31 项检查全部通过**：版本 `v0.3.0`；默认输出 2 张、拉近人物默认关闭；开启拉近后出现「已开启」提示与裁切重心；模拟精修产出 2 张候选并可切换候选 2（角标、元数据、after 预览与 mock 状态同步）；设置切换到百炼后的默认地址 / 模型 / 端点预览 / Key 状态、无 Key 拦截、测试连接、加载百炼模型、快捷项选择、关闭自动保存；切回 New API 保留其 URL / 模型 / 已保存 Key；未保存的百炼草稿在切换平台往返后保留；百炼平台下输出 3 张候选并出现百炼端点日志；全程无运行时报错。
+  - **移动视口（390×844，DPR 2，触摸）全部通过**：无横向溢出；左侧导航变为底部固定导航（位于视口底部，高约 65 px），顶栏吸顶；查看器宽 370 px、高约 388 px；设置弹窗宽 390 px 且位于底部导航上方；作品库、指南、日志抽屉、候选条与设置页截图人工检查正常，无运行时报错。该检查用于验证 Android 响应式 CSS / 交互，不等同于实体 Android WebView 运行。
+- **v0.3.0 真实 WebView2 构建产物 64 项全部通过**（Windows 便携版 exe + 本地 mock New API 8790 + 本地 mock 百炼 8791，不调用真实计费渠道）：
+  - **New API + 拉近人物 + 2 张候选**：1600×2400 测试竖图，开启「拉近人物」、输出 2 张；逐张核对 mock 收到 2 次 `POST /v1/images/edits`，均携带 `Bearer sk-newapi-e2e`、`model=gpt-image-1`、`size=1024x1536`，提示词含 `SUBJECT SCALE (mandatory)` 与 `pre-cropped about 15% closer`；上传 JPEG 解码尺寸均为 `1024×1536`（1600×2400 → 85% 裁切 1360×2040 → fit 1536）；导出 2 个不同文件 `..._1.jpg` / `..._2.jpg`（1024×1536）；候选条 2 张，默认选 1，点击候选 2 后 `selectedCandidate` 变为 1、`outputPath` 切到 `_2.jpg`，after 预览亮度从候选 1 切换为候选 2 的视觉特征；`config.json` 无明文 Key，Windows 凭据管理器仅写入 `CosRelight.newapi` 测试 Key。
+  - **阿里云百炼 + 3 张候选**：设置切换到百炼，无 Key 时测试连接被拦截；填写 Key 后测试连接成功（6 个模型）、加载百炼图像模型、选择 `qwen-image-3.0` 并保存；`config.json` 保留 New API 配置并写入 `provider=bailian`、`bailianBaseUrl`、`bailianModel`，两个平台 Key 分别保存在 `CosRelight.newapi` / `CosRelight.bailian`。
+  - 第二张 1600×2400 测试图关闭拉近、输出 3 张：mock 收到 1 次 `POST /api/v1/services/aigc/multimodal-generation/generation`，`Authorization: Bearer sk-bailian-e2e`、`model=qwen-image-3.0`、`parameters.n=3`、`size=1024*1536`、`prompt_extend=false`、`watermark=false`；`input.messages[0].content` 为 `[image(data:image/jpeg;base64,…), text]`，上传 JPEG 为 `1024×1536`；中文精简提示词 327 字符，含方案描述与「【构图】」，不含英文拉近指令；mock 一次返回 3 个图片 URL，后端全部下载并导出 3 个不同文件 `..._1.jpg` / `_2.jpg` / `_3.jpg`（1024×1536）；点击候选 3 后 `selectedCandidate=2`、`outputPath` 切到 `_3.jpg`，after 预览亮度与候选 3 一致；交互日志与日志抽屉含百炼端点路径、`成片候选 3/3 已保存`，且全程不含 `127.0.0.1`、服务地址或任何测试 Key。
+  - **百炼 `n>1` 兼容回退**：将模型改为 `qwen-image-single-test`、对第一张图输出 2 张候选：mock 记录请求 `n` 依次为 `2`（返回 `InvalidParameter: n must be 1`）、`1`、`1`，后端日志记录「百炼多图参数 n 被拒绝，改为逐张生成候选成片」并成功返回 2 张候选，证明老模型也能按设置的张数补齐。
+  - **真实进程重启验证 20 项全部通过**：关闭并重新启动 exe 后，两张照片、完成状态、当前平台百炼、两份连接配置与两枚凭据均在；`library.json` 保留第一张 2 个候选（选中 1、拉近人物开启）与第二张 3 个候选（选中 3、拉近关闭）；候选条 3 张缩略图全部正常加载，候选 3 的 after 预览与落盘成片视觉一致；重启后点选候选 1 仍会更新 `selectedCandidate`、`outputPath`、预览并落盘；切换回 New API 仍读取到各自的 Base URL / 模型 / 已保存 Key，百炼与 New API 测试连接都成功（百炼测试模型不在列表时显示警告而非错误）；放弃切换后当前平台仍为百炼，日志仍无地址与密钥。
+  - **说明**：真实 WebView2 验证使用 Windows 构建产物；Android APK 的构建 / 签名 / 结构校验在 CI 完成，未在实体 Android 设备上运行。
 - **v0.2.0 相机 RAW 输入验证**（真实构建产物 + 本地 mock 网关，不调用任何真实计费渠道；测试用 RAW 来自 raw.pixls.us 的公开 CC0 样张，不随仓库分发）：
   - **浏览器交互检查 9 项全部通过**：版本 `v0.2.0`、空队列工具栏 / 拖放遮罩 / 使用指南的 RAW 文案、设置中「RAW 显影结果」上传说明、设置关闭自动保存回归、浏览器模拟导入回归，且无运行时报错。
   - **真实 WebView2 构建产物 37 项全部通过**：全新测试配置下依次导入 `IMG_1707.CR2`（Canon 350D，3456×2304）、`DSC_5155.NEF`（Nikon D50，3008×2000）、`_DSC0258.ARW`（Sony A100，3880×2600）、`E_1__C106743_gredos.ORF`（Olympus E-1，2560×1920）与 `P1080763.dng`（Panasonic LX1，3840×2160），5 次完整显影 + 预览生成合计 **2.39 秒**，全部成功；原样工作副本与源 RAW 的 SHA-256 完全一致。
@@ -281,17 +376,23 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 ### 可选的本地开发
 
 ```powershell
-# 仅预览界面（不调用真实 New API，使用 ui/mock.js 与 docs/demo 示例图）
+# 仅预览界面（不调用真实计费平台，使用 ui/mock.js 与 docs/demo 示例图）
 python -m http.server 8765 --bind 127.0.0.1
 # 打开 http://127.0.0.1:8765/ui/index.html
+# 手机布局：浏览器开发者工具切到 390×844 触摸视口
 
 # 真实桌面开发（需要 Rust stable + Tauri CLI 2 + WebView2）
 cd src-tauri
 cargo test --lib
 tauri dev
+
+# Android 本地开发（需要 Android Studio SDK / NDK 27 与 aarch64-linux-android 目标）
+cd src-tauri
+tauri android init --ci
+tauri android dev
 ```
 
-`ui/` 是纯静态 HTML / CSS / JS，没有前端构建步骤；`withGlobalTauri` 已开启，前端通过 `window.__TAURI__.core.invoke` 调用 Rust 命令。
+`ui/` 是纯静态 HTML / CSS / JS，没有前端构建步骤；`withGlobalTauri` 已开启，前端通过 `window.__TAURI__.core.invoke` 调用 Rust 命令。`src-tauri/gen/android` 与签名密钥不提交到仓库，由 CI 按 `tauri.conf.json` 与仓库 Secrets 生成。
 
 ---
 
@@ -299,7 +400,7 @@ tauri dev
 
 ```text
 cosrelight/
-├─ .github/workflows/build-windows.yml   # Windows x64 测试、打包、上传与 Release
+├─ .github/workflows/build-windows.yml   # Windows x64 + Android ARM64 测试、打包、上传与 Release
 ├─ docs/
 │  ├─ demo/                              # 浏览器预览用示例图（不打包进安装程序）
 │  ├─ screenshots/                       # README 与文档截图
@@ -312,40 +413,44 @@ cosrelight/
 │  ├─ icons/
 │  └─ src/
 │     ├─ main.rs / lib.rs                # 入口、AppState、命令注册
-│     ├─ commands.rs                     # 导入、队列、选项、精修、打开目录等命令
-│     ├─ newapi.rs                       # New API Images / Chat / Models 协议与解析
-│     ├─ presets.rs                      # 四套方案、高P 双方向提示词与保护/风格契约
+│     ├─ commands.rs                     # 导入、队列、选项、精修、候选切换、打开目录等命令
+│     ├─ newapi.rs                       # New API Images / Chat / Models 协议、解析与逐张候选请求
+│     ├─ bailian.rs                      # 阿里云百炼多模态生成、多图候选、模型探测与解析
+│     ├─ presets.rs                      # 四套方案、高P 双方向提示词、百炼中文精简提示词
 │     ├─ logging.rs                      # 交互日志脱敏、持久化、轮转与 Tauri 事件推送
-│     ├─ image_ops.rs                    # EXIF 方向、裁切、缩放、编码、预览、Base64
+│     ├─ image_ops.rs                    # EXIF 方向、裁切、拉近人物、缩放、编码、预览、Base64
 │     ├─ raw_ops.rs                      # 相机 RAW 扩展名、rawler 显影、统一导入解码
-│     ├─ config.rs                       # 配置、默认值、Base URL 规范化、凭据库
-│     ├─ library.rs                      # 队列持久化、预览文件管理
-│     └─ models.rs                       # DTO 与数据结构（含 LogEntry）
+│     ├─ config.rs                       # 双平台配置、Base URL 规范化、分平台凭据存储
+│     ├─ library.rs                      # 队列持久化、候选缩略图与预览文件管理
+│     └─ models.rs                       # DTO 与数据结构（含 PhotoCandidate、LogEntry）
 └─ ui/
-   ├─ index.html / styles.css / app.js   # 桌面界面（无构建步骤）
-   ├─ mock.js                            # 仅浏览器预览模式使用的模拟后端
+   ├─ index.html / styles.css / app.js   # Windows 与移动端响应式界面（无构建步骤）
+   ├─ mock.js                            # 仅浏览器预览模式使用的模拟后端（支持双平台与多候选）
    └─ favicon.svg
 ```
 
 ### 关键实现说明
 
-- **Rust 后端命令**：`get_bootstrap`、`save_settings`、`test_connection`、`list_models`、`pick_images`、`pick_output_dir`、`import_images`、`update_photo_options`、`remove_photo`、`clear_library`、`get_photo_preview`、`begin_batch`、`cancel_batch`、`retouch_photo`、`open_output_dir`、`open_file_location`、`clear_logs`。
+- **Rust 后端命令**：`get_bootstrap`、`save_settings`、`test_connection`、`list_models`、`pick_images`、`pick_output_dir`、`import_images`、`update_photo_options`、`remove_photo`、`clear_library`、`get_photo_preview`、`begin_batch`、`cancel_batch`、`retouch_photo`、`select_candidate`、`open_output_dir`、`open_file_location`、`clear_logs`。
 - **精修流水线**（`commands::run_retouch`）：
   1. 读取工作副本（普通图片解码 / 相机 RAW 显影）并按方向元数据摆正；
-  2. 按所选画幅先裁切（非原幅）得到同裁剪基准；
-  3. 压缩上传副本为高质量 JPEG；
-  4. 编译提示词：自然/净场/氛围使用「方案 + 保护契约」；高P 按 `highpVariant` 选择「CG 电影感 + 风格转换契约」或「无底线美颜 + 开放授权契约」，再附加画幅与补充要求；
-  5. 通过 `newapi::generate_retouch` 调用 New API，协议层在每个关键点发出 `TraceEvent`（请求、重试、回退、响应），Rust 侧 `logging::emit` 脱敏、落盘并通过 `cosrelight-log` 事件推送给前端；
-  6. 轮询取消标记，可中止在途请求；
-  7. 将结果回裁到目标比例，按导出尺寸设置缩放；
-  8. 另存成片到成片目录，并记录保存/完成日志；
-  9. 刷新「同裁剪原图 / 成片」预览并更新队列历史。
-- **RAW 输入**：`raw_ops.rs` 提供 `RAW_EXTENSIONS`、`is_raw_image`、`picker_extensions` 与 `decode_raw_to_image`；`import_one`、`ensure_before_preview`、`run_retouch` 统一通过 `load_input_normalized` 取图，普通图片走 `image` + EXIF，相机 RAW 走 `rawler`（白平衡、去马赛克、色彩校准、sRGB、方向元数据）。`pick_images` 的文件对话框过滤器与导入校验共用同一扩展名列表。
+  2. 按所选画幅先裁切（非原幅）得到同裁剪基准；若开启「拉近人物」，再以裁切重心为纵向锚点裁出约 85% 窗口并放大约 18%；
+  3. 压缩上传副本为高质量 JPEG（百炼自动确保 ≤10 MB）；
+  4. 编译提示词：New API 使用 `presets::build_prompt`（高P 双契约、拉近人物时追加 `SUBJECT SCALE` 指令）；百炼使用 `presets::build_bailian_prompt` 生成预算受控的中文精简提示词；
+  5. 按 `cfg.provider` 分派：`newapi::generate_retouch_candidates` 按候选逐张请求（Images / Chat 自动推荐与回退），`bailian::generate_retouch_candidates` 一次请求 `n=输出张数` 并在 `n` 被拒或数量不足时逐张补齐；协议层在关键点发出 `TraceEvent`，`logging::emit` 脱敏、落盘并通过 `cosrelight-log` 推送给前端；
+  6. 轮询取消标记，可中止在途请求（取消时本轮候选全部丢弃，照片恢复待修）；
+  7. 对每张返回图片回裁到目标比例、按导出尺寸缩放并另存为候选成片（`_1`、`_2`…），记录保存/候选日志；
+  8. 写入 `candidates` 列表与 `versions` 历史，默认选中候选 1；生成候选缩略图并刷新同裁剪「原图 / 成片」预览；
+  9. `select_candidate` 根据点选结果重新生成 after 预览与缩略图，更新 `selectedCandidate`、`outputPath`、尺寸并落盘。
+- **双平台与凭据**：`config.rs` 保存 `provider`、两套 Base URL / 模型与分平台 fallback；Windows 下 `keyring` 仅在 release 构建写入 `CosRelight.newapi` / `CosRelight.bailian`（单元测试使用内存 fallback，不触碰真实凭据），Android/Linux 直接使用应用私有配置 fallback。
+- **RAW 输入**：`raw_ops.rs` 提供 `RAW_EXTENSIONS`、`is_raw_image`、`picker_extensions` 与 `decode_raw_to_image`；`import_one`、`ensure_before_preview`、`run_retouch` 统一通过 `load_input_normalized` 取图，普通图片走 `image` + EXIF，相机 RAW 走 `rawler`（白平衡、去马赛克、色彩校准、sRGB、方向元数据）。Windows 的 `pick_images` 使用 `rfd` 文件对话框并共用同一扩展名列表；Android 使用 `tauri-plugin-android-fs` 选择并复制内容 URI 到 `picked/` 缓存。
+- **候选缩略图**：`library.rs` 管理 `{id}_cand_{i}_thumb.jpg`；候选 `thumb` 是瞬时 data URL，写入 `library.json` 前会被剥离，`get_bootstrap` 与 `select_candidate` 时重新附加。
+- **Android 入口**：`lib.rs` 按 `cfg(target_os = "android")` 注册 `tauri-plugin-android-fs`，`AppState::new` 在 Android 上使用应用专属外部 `Pictures/CosRelight` 作为默认成片目录，并在启动时清理中断导入遗留的 `picked/` 缓存。
 - **日志事件**：`cosrelight-log` 由 Tauri `Emitter` 广播；前端 `window.__TAURI__.event.listen` 接收并实时插入抽屉；浏览器预览模式由 `ui/mock.js` 的 `onLog` 回调模拟同一结构。
 - **隐私脱敏**：`logging::sanitize_log_text` 在写入/广播前把 URL 与 `sk-` 令牌替换为占位符；前端 `redactLogText` 再次处理历史日志与复制文本；`reqwest` 原始错误不再拼入用户可见消息。
 - **取消**：前端「停止」调用 `cancel_batch` 设置原子标记；Rust 侧在发送请求时使用 `tokio::select!` 轮询标记（约 120ms），命中后立即丢弃在途请求并返回取消标记；当前照片恢复为待修，批量循环停止。
-- **重试**：Images 协议仅在错误明确指向 `size` 参数时去掉 `size` 重试；Chat 协议仅在 400/422 时去掉 `modalities` 重试；跨协议回退只发生在协议/端点不匹配类错误。
-- **预览数据**：Rust 生成 1600px（对比大图）与 480px（缩略图）两档 JPEG，以 data URL 返回 WebView；避免给 WebView 授予任意文件系统访问权限（未启用 asset protocol）。
+- **重试**：Images 协议仅在错误明确指向 `size` 参数时去掉 `size` 重试；Chat 协议仅在 400/422 时去掉 `modalities` 重试；百炼仅在 `n>1` 被 400/422 参数错误拒绝时改为逐张 `n=1` 请求；跨协议回退只发生在 New API 协议/端点不匹配类错误。
+- **预览数据**：Rust 生成 1600px（对比大图）与 480px（缩略图）两档 JPEG，以 data URL 返回 WebView；候选条使用 480px 候选缩略图；避免给 WebView 授予任意文件系统访问权限（未启用 asset protocol）。
 
 ---
 
@@ -356,14 +461,14 @@ cosrelight/
   - 自然档与高 P 档分开，保留本人神态、眼型、嘴角与真实肤质；
   - 妆造、服装、道具、手部握点与遮挡关系优先保护；
   - 用同裁剪的修前 / 修后对照做验收，而不是重新配准。
-- 本项目是独立的桌面软件实现，与参考项目无隶属关系，也不包含其 Codex Skill、PhotoCraft 或 Photoshop 脚本；提示词、协议适配、图像处理与 UI 均为本仓库原创实现。
+- 本项目是独立的跨平台软件实现（Windows x64 / Android ARM64），与参考项目无隶属关系，也不包含其 Codex Skill、PhotoCraft 或 Photoshop 脚本；提示词、协议适配、图像处理、Android 适配与 UI 均为本仓库原创实现。
 - 演示素材来源与版权说明见 [docs/demo/README.md](docs/demo/README.md)。
 
 ## 隐私、费用与边界
 
-- 主界面只显示 New API 的配置状态，不显示 API 地址；API 地址只在「设置」弹窗中可见。交互日志、复制的日志文本、错误提示与本机 `interaction.log.jsonl` 都会脱敏 URL 与 `sk-` 密钥。
-- 只有在你点击精修或测试连接后，才会向**你在设置中配置的 New API 服务**发出请求；请确认你有权上传该照片，并了解该服务的日志与数据政策。
-- 模型调用费用由你的 New API 令牌与上游渠道结算；CosRelight 不代管 Key，也不收取费用。
+- 主界面只显示当前平台的配置状态（「New API 已配置 / 未配置」或「百炼 已配置 / 未配置」），不显示服务地址；地址只在「设置」弹窗中可见。交互日志、复制的日志文本、错误提示与本机 `interaction.log.jsonl` 都会脱敏 URL 与 `sk-` 密钥。
+- 只有在你点击精修或测试连接后，才会向**你在设置中配置的平台服务**（New API 网关或阿里云百炼）发出请求；请确认你有权上传该照片，并了解该服务的日志与数据政策。
+- 模型调用费用由你的 New API 令牌与上游渠道，或你的阿里云百炼账号结算；按成功生成的图片张数计费。默认输出 2 张候选、调高输出张数或开启拉近人物都会增加耗时与相应费用。CosRelight 不代管 Key，也不收取费用。
 - 不同图像模型对五官、手部、服装纹样与文字的保真度不同。**AI 结果仍可能重绘细节**，交付前请按界面指南逐项复核；建议首次使用先拿 1–2 张试跑。
 - CosRelight 不提供也不内置任何图像模型，不绕过任何服务条款。
 

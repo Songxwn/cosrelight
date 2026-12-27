@@ -109,6 +109,10 @@ jobs:
           CI: "true"
         run: tauri android init --ci --skip-targets-install
 
+      - name: Generate Android launcher icons
+        working-directory: src-tauri
+        run: tauri icon icons/icon.png
+
       - name: Prepare Android signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
