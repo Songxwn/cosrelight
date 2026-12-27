@@ -135,7 +135,7 @@ jobs:
               -dname "CN=CosRelight, OU=Songxwn, O=CosRelight, L=Beijing, ST=Beijing, C=CN" >/dev/null 2>&1
             echo "No Android signing secret configured; generated an ephemeral key for this build."
           fi
-          ALIAS="$(keytool -list -keystore "$KEYSTORE" -storepass "$PILOT" 2>/dev/null | awk '/PrivateKeyEntry/{print $1; exit}')"
+          ALIAS="$(keytool -list -keystore "$KEYSTORE" -storepass "$PILOT" 2>/dev/null | awk '/PrivateKeyEntry/{gsub(",", "", $1); print $1; exit}')"
           if [ -z "$ALIAS" ]; then ALIAS="cosrelight"; fi
           echo "KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
           echo "KEYSTORE_PASSWORD=$PILOT" >> "$GITHUB_ENV"
@@ -163,7 +163,7 @@ jobs:
           echo "Build tools: $BUILD_TOOLS"
           # 16 KB page alignment for native libraries (Android 15+ requirement),
           # then 4-byte alignment for the rest of the archive entries.
-          "$BUILD_TOOLS/zipalign" -P 16 -f -p 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
           OUT="dist/CosRelight_0.3.0_android-arm64.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_PATH" --ks-type JKS --ks-key-alias "$KEYSTORE_ALIAS" \
@@ -174,6 +174,8 @@ jobs:
           unzip -l "$OUT" | grep -E 'lib/.*\.so' || true
           echo "--- 16 KB alignment check for native libraries ---"
           "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$OUT" | grep -E 'lib/.*\.so' | tail -n 10 || true
+          echo "--- APK signer certificate ---"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -n 2 || true
           echo "--- APK badging ---"
           "$BUILD_TOOLS/aapt2" dump badging "$OUT" | head -n 8 || true
           ls -lh dist
