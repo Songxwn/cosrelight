@@ -12,7 +12,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::bailian;
-use crate::config::{self, Config, PROVIDER_BAILIAN, PROVIDER_NEWAPI};
+use crate::config::{self, Config, PROVIDER_BAILIAN};
 use crate::image_ops::{
     crop_subject_zoom, crop_to_aspect, crop_to_ratio, data_url_jpeg, encode_jpeg, fit_within,
     load_from_bytes, load_normalized, parse_aspect, request_size, resize_long_edge, save_export,
@@ -214,7 +214,16 @@ fn resolve_connection(state: &AppState, input: &SettingsInput) -> Result<Resolve
             "请先填写 New API 地址，例如 https://your-newapi.example.com".to_string()
         });
     }
-    if !/^https?:\/\/[^/\s]+/i.test(&base_url) {
+    let after_scheme = base_url
+        .strip_prefix("https://")
+        .or_else(|| base_url.strip_prefix("http://"));
+    let host_ok = after_scheme
+        .map(|rest| {
+            let host = rest.split('/').next().unwrap_or("");
+            !host.is_empty() && !host.chars().any(char::is_whitespace)
+        })
+        .unwrap_or(false);
+    if !host_ok {
         return Err("服务地址不是有效的 http(s) URL，请检查是否漏写域名。".to_string());
     }
     let root = if is_bailian {

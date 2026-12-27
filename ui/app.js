@@ -805,7 +805,7 @@
               </div>`
             : ""
         }
-        ${p && p.outputPath ? `<button type="button" class="icon-btn" id="revealOutputBtn" title="在资源管理器中显示成片">${icon("folderOpen")}</button>` : ""}
+        ${p && p.outputPath && !isAndroid() ? `<button type="button" class="icon-btn" id="revealOutputBtn" title="在资源管理器中显示成片">${icon("folderOpen")}</button>` : ""}
       </div>`;
 
     $$("[data-compare]", toolbar).forEach((btn) => {
@@ -2889,7 +2889,7 @@
           <p>成片自动保存在成片目录，这里保留每次精修的版本记录。点击卡片回到修图台，或用「对比」查看同裁剪的原图与成片。</p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-soft" id="galleryFolderBtn" type="button">${icon("folder")} 打开成片目录</button>
+          ${isAndroid() ? "" : `<button class="btn btn-soft" id="galleryFolderBtn" type="button">${icon("folder")} 打开成片目录</button>`}
           <button class="btn btn-primary" id="galleryImportBtn" type="button">${icon("plus")} 导入新原片</button>
         </div>
       </div>
