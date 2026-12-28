@@ -333,7 +333,7 @@
       settings.hasApiKey = settings.provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
       settings.apiRoot = settings.provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       return {
-        version: "0.3.0",
+        version: "0.3.1",
         platform: "windows",
         settings: { ...settings },
         presets: PRESETS,

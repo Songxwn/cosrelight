@@ -282,7 +282,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.3.0",
+    version: "0.3.1",
     platform: "windows",
     settings: null,
     presets: [],
@@ -453,13 +453,59 @@
     window.setTimeout(remove, type === "error" ? 6500 : 3600);
   }
 
-  function closeModal() {
+  let modalHistorySuppressed = 0;
+
+  // Modal history sentinel: Android's system Back gesture/button (which maps
+  // to WebView history back) closes the open dialog/confirm instead of leaving
+  // the app. Closing via buttons pops the sentinel so Back still exits normally
+  // once no dialog is open.
+  function pushModalHistory() {
+    try {
+      history.pushState({ cosModal: true }, "");
+    } catch (_) {
+      /* history API unavailable: modal buttons/nav still work */
+    }
+  }
+
+  function dismissModalHistory() {
+    try {
+      if (history.state && history.state.cosModal) {
+        modalHistorySuppressed += 1;
+        history.back();
+      }
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  function updateRailSettingsState() {
+    const btn = $("#railSettingsBtn");
+    if (btn) btn.classList.toggle("active", modalKind === "settings");
+  }
+
+  function handleAppPopState() {
+    if (modalHistorySuppressed > 0) {
+      modalHistorySuppressed -= 1;
+      return;
+    }
+    if (modalKind === "settings") {
+      // Back should always leave the dialog, never trap the user. Valid changes
+      // are saved; invalid drafts are discarded with a toast.
+      void handleSaveSettings({ forceClose: true, fromHistory: true });
+    } else if (modalKind) {
+      closeModal({ fromHistory: true });
+    }
+  }
+
+  function closeModal({ fromHistory = false } = {}) {
     const root = $("#modalRoot");
     if (root) root.innerHTML = "";
+    if (!fromHistory) dismissModalHistory();
     modalKind = null;
     settingsClearKey = false;
     settingsDirty = false;
     settingsSaving = false;
+    updateRailSettingsState();
   }
 
   function openConfirm({ title, message, sub = "", confirmText = "确认", cancelText = "取消", danger = false, onConfirm }) {
@@ -482,13 +528,14 @@
       </div>
     </div>`;
     modalKind = "confirm";
+    pushModalHistory();
     const backdrop = $("#confirmBackdrop");
     const close = () => {
       if (modalKind === "confirm") closeModal();
     };
     $("#confirmCloseBtn").addEventListener("click", close);
     $("#confirmCancelBtn").addEventListener("click", close);
-    backdrop.addEventListener("mousedown", (e) => {
+    backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) close();
     });
     $("#confirmOkBtn").addEventListener("click", async () => {
@@ -504,6 +551,16 @@
 
   function setNav(nav) {
     if (!["studio", "gallery", "guide"].includes(nav)) return;
+    // Tapping the bottom navigation while a dialog is open leaves the dialog
+    // and goes to the requested page (saving valid settings, discarding an
+    // invalid draft instead of trapping the user behind validation errors).
+    if (modalKind) {
+      if (modalKind === "settings" && settingsDirty) {
+        void handleSaveSettings({ forceClose: true });
+      } else {
+        closeModal();
+      }
+    }
     state.nav = nav;
     $$(".rail-item[data-nav]").forEach((btn) => btn.classList.toggle("active", btn.dataset.nav === nav));
     $$(".view").forEach((view) => view.classList.toggle("active", view.id === `view-${nav}`));
@@ -542,7 +599,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.3.0"}`;
+    if (version) version.textContent = `v${state.version || "0.3.1"}`;
     updateNavBadges();
     updateLogButton();
   }
@@ -2365,6 +2422,8 @@
       </div>
     </div>`;
     modalKind = "settings";
+    pushModalHistory();
+    updateRailSettingsState();
     bindSettingsModal();
     applyProviderUi(false);
     updateSettingsDirtyUi();
@@ -2576,7 +2635,7 @@
       closeModal();
       toast("已放弃未保存的更改。", "info");
     });
-    backdrop?.addEventListener("mousedown", (event) => {
+    backdrop?.addEventListener("click", (event) => {
       if (event.target === backdrop) requestCloseSettings();
     });
 
@@ -2801,29 +2860,36 @@
     }
   }
 
-  async function handleSaveSettings() {
+  async function handleSaveSettings({ forceClose = false, fromHistory = false } = {}) {
     if (settingsSaving) return;
     const input = readSettingsForm();
+    const abandonAndClose = (reason) => {
+      closeModal({ fromHistory });
+      toast(reason || "设置的修改尚未通过校验，已放弃本次未保存的更改。", "info", "已返回");
+    };
     const baseError = connectionBaseError(input);
     if (baseError) {
+      if (forceClose) return abandonAndClose(`已放弃未保存的更改：${baseError}`);
       showSettingsError(baseError, "setBaseUrl");
       return;
     }
     const isBailian = input.provider === "bailian";
     if (!input.model) {
-      showSettingsError(isBailian ? "请填写或选择百炼模型名，例如 qwen-image-3.0-pro。" : "请填写或选择修图模型名，例如 gpt-image-1。", "setModel");
+      const message = isBailian ? "请填写或选择百炼模型名，例如 qwen-image-3.0-pro。" : "请填写或选择修图模型名，例如 gpt-image-1。";
+      if (forceClose) return abandonAndClose(`已放弃未保存的更改：${message}`);
+      showSettingsError(message, "setModel");
       return;
     }
     if (!input.outputDir) {
+      if (forceClose) return abandonAndClose("已放弃未保存的更改：未填写成片保存目录。");
       showSettingsError("请选择成片保存目录。", "setOutputDir");
       return;
     }
     // Clearing the saved key on its own is allowed. A typed key replaces it.
     if (connectionKeyMissing(input)) {
-      showSettingsError(
-        isBailian ? `请填写百炼 API Key（sk-...），它会被保存到${keyStorageLabel()}。` : `请填写 API Key（sk-...），它会被保存到${keyStorageLabel()}。`,
-        "setApiKey"
-      );
+      const message = isBailian ? `请填写百炼 API Key（sk-...），它会被保存到${keyStorageLabel()}。` : `请填写 API Key（sk-...），它会被保存到${keyStorageLabel()}。`;
+      if (forceClose) return abandonAndClose(`已放弃未保存的更改：${message}`);
+      showSettingsError(message, "setApiKey");
       return;
     }
     settingsSaving = true;
@@ -2846,7 +2912,12 @@
     } catch (error) {
       settingsSaving = false;
       setButtonLoading(btn, false);
-      showSettingsError(normalizeError(error));
+      const message = normalizeError(error);
+      if (forceClose) {
+        abandonAndClose(`已放弃未保存的更改：${message}`);
+      } else {
+        showSettingsError(message);
+      }
     }
   }
 
@@ -3092,7 +3163,20 @@
     $$(".rail-item[data-nav]").forEach((btn) => {
       btn.addEventListener("click", () => setNav(btn.dataset.nav));
     });
-    $("#railSettingsBtn")?.addEventListener("click", () => openSettings("connection"));
+    $("#railSettingsBtn")?.addEventListener("click", () => {
+      // On phones this button is the bottom-nav "设置" tab: tapping it while
+      // settings are open closes the dialog and returns to the previous page.
+      if (modalKind === "settings") {
+        if (settingsDirty) {
+          void handleSaveSettings({ forceClose: true });
+        } else {
+          closeModal();
+        }
+        return;
+      }
+      if (modalKind) closeModal();
+      openSettings("connection");
+    });
     $("#settingsBtn")?.addEventListener("click", () => openSettings("connection"));
     $("#gatewayPill")?.addEventListener("click", () => openSettings("connection"));
     $("#logsBtn")?.addEventListener("click", toggleLogDrawer);
@@ -3104,6 +3188,8 @@
       window.cancelAnimationFrame(resizeRaf);
       resizeRaf = window.requestAnimationFrame(fitCompareFrame);
     });
+
+    window.addEventListener("popstate", handleAppPopState);
 
     window.addEventListener("dragover", (event) => event.preventDefault());
     window.addEventListener("drop", (event) => event.preventDefault());
@@ -3178,7 +3264,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.3.0";
+      state.version = (data && data.version) || "0.3.1";
       state.platform = (data && data.platform) || "windows";
       document.body.classList.toggle("platform-android", state.platform === "android");
       state.settings = (data && data.settings) || null;

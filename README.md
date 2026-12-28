@@ -119,7 +119,9 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 | --- | --- | --- |
 | ![手机修图台](docs/screenshots/mobile-studio.png) | ![手机候选成片](docs/screenshots/mobile-candidates.png) | ![手机设置](docs/screenshots/mobile-settings-bailian.png) |
 
-- **构建产物**：`CosRelight_0.3.0_android-arm64.apk`，仅包含 `arm64-v8a`（`lib/arm64-v8a/libcosrelight_lib.so`），最低 Android 7.0（API 24），targetSdk 37；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。
+- **构建产物**：`CosRelight_0.3.1_android-arm64.apk`，仅包含 `arm64-v8a`（`lib/arm64-v8a/libcosrelight_lib.so`），最低 Android 7.0（API 24），targetSdk 37；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。
+- **权限说明（仅网络，不含短信）**：发布 APK 的合并清单（用 `androguard` 解析实际 `AndroidManifest.xml` 验证）只包含 `android.permission.INTERNET`，以及 AndroidX 自动生成的签名级内部权限 `com.songxwn.cosrelight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`；**没有** `SEND_SMS` / `READ_SMS` / `RECEIVE_SMS` / 联系人 / 存储 / 定位 / 相机等权限，也没有任何短信相关组件或调用。若手机上出现含“短信”的系统弹窗，请先核对 APK 来源与 SHA-256（见 Release），并保留截图确认触发步骤——CosRelight 自身不会申请短信权限。
+- **v0.3.1 导航修复**：设置弹层在手机上显示时，底部导航保持在弹层之上且可点击：点任意 Tab（修图台 / 作品库 / 指南）或再次点「设置」即可离开设置并回到主页面；已修改且校验通过的设置会自动保存，校验未通过（例如新平台未填 Key）的草稿会提示并放弃，不再把人困在设置里。Android 系统返回键/手势也会关闭当前设置或确认弹窗（通过 History API 哨兵）而不会退出应用；X、关闭按钮与底部安全区在 360×640 短屏上也保持可点。
 - **签名**：仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12 签名密钥）与 `ANDROID_KEYSTORE_PASSWORD` 保存固定签名密钥，后续版本可覆盖升级；若 Secrets 未配置，CI 会临时生成一次性密钥并在日志中说明（此时跨版本升级需先卸载旧版）。
 - **移动端界面**：`max-width: 900px` 断点把左侧导航变为底部固定导航（修图台 / 作品库 / 指南 / 设置），顶栏吸顶并隐藏次要按钮文字；修图台改为单列（舞台 → 候选条 → 队列 → 成片设置），查看器高度自适应，弹窗为底部抽屉式，设置表单、使用指南、作品库与日志抽屉均适配窄屏与安全区（`env(safe-area-inset-*)`）；无横向溢出。
 - **文件导入**：Android 使用 `tauri-plugin-android-fs` 的 Storage Access Framework 选择器（`*/*`，保证 CR2 / NEF 等 RAW 也能选到），通过 `get_name` 取原始文件名、`open_file_readable` 读取内容 URI，复制到应用私有 `picked/` 缓存后按原文件名导入；导入结束即清理缓存。
@@ -273,13 +275,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 **Windows x64**
 
-- `CosRelight_0.3.0_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
-- `CosRelight_0.3.0_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.3.0_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.3.1_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面。
+- `CosRelight_0.3.1_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.3.1_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 **Android ARM64**
 
-- `CosRelight_0.3.0_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
+- `CosRelight_0.3.1_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
 
 Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或阿里云百炼。Windows 安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源与 SHA-256 后选择「仍要运行」。Android APK 使用仓库固定的发布签名密钥签名（v2 + v3 方案验证通过），首次安装同样需要确认系统未知来源提示。
 
@@ -312,7 +314,7 @@ Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或�
 
 - **触发**：
   - push 到 `main`：并行运行 Windows 与 Android 任务，分别上传工作流产物 `CosRelight-windows-x64` 与 `CosRelight-android-arm64`；
-  - push `v*` 标签（如 `v0.3.0`）：两个构建任务都成功后，`release` 任务下载并合并两边产物，自动创建 GitHub Release 并附上全部安装包与 APK；
+  - push `v*` 标签（如 `v0.3.1`）：两个构建任务都成功后，`release` 任务下载并合并两边产物，自动创建 GitHub Release 并附上全部安装包与 APK；
   - 也支持在 Actions 页面手动 `workflow_dispatch`。
 - **运行环境**：Windows 任务使用 `windows-latest` + Rust stable (`x86_64-pc-windows-msvc`)；Android 任务使用 `ubuntu-latest` + Rust stable (`aarch64-linux-android`) + 预装 Android SDK / NDK 27 + JDK 17；Tauri CLI 2 仅作为打包 CLI 通过 npm 全局安装。
 - **Windows 流程**：
@@ -330,6 +332,9 @@ Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或�
 
 ### 验证记录
 
+- **v0.3.1 Android 设置页返回修复验证**：
+  - 移动视口（390×844 与 360×640，触摸）**18 项回归检查全部通过**：设置弹层底边位于底部导航之上（弹层 776 px < 导航顶 779 px），底部导航保持最上层可点；点「修图台 / 作品库 / 指南」Tab 或再次点「设置」可关闭设置并切换页面；修改后校验通过的设置会随导航离开自动保存，校验失败（切到百炼未填 Key）的草稿在通过底部导航或系统返回离开时会提示并放弃，不阻塞返回；`history.back()` 系统返回可关闭设置与确认弹窗且页面不跳转；弹层关闭后 History 哨兵正确清理（反复开关不增长历史）；360×640 短屏下 X、关闭按钮、底部导航均在可视区且可点。
+  - 权限核对：用 `androguard` 解析发布 APK 的二进制 `AndroidManifest.xml`，权限仅为 `android.permission.INTERNET` 与 AndroidX 签名级 `com.songxwn.cosrelight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`；无 `SEND_SMS` / `READ_SMS` / `RECEIVE_SMS` 或任何短信相关组件。
 - **GitHub Actions（v0.3.0，Windows + Android）**：
   - Windows 任务：`cargo test --lib` 全部通过（含新增的配置双平台 / 分平台 Key 回退、百炼请求载荷 / 多图响应 / 错误解析、百炼中文提示词预算、拉近人物 85% 裁切锚点、候选缩略图落盘与剥离等测试），NSIS / MSI / portable 构建成功。
   - Android 任务：`tauri android build --apk --target aarch64` 成功；APK 约 18 MB，`package com.songxwn.cosrelight`、`versionName 0.3.0`、`versionCode 3000`、`targetSdkVersion 37`，仅包含 `lib/arm64-v8a/libcosrelight_lib.so`；`zipalign -P 16` 对齐检查通过，`apksigner verify` 确认 **APK Signature Scheme v2 + v3** 均验证通过并使用仓库固定签名密钥。
