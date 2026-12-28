@@ -48,6 +48,8 @@ pub struct BailianCallContext<'a> {
     /// Size bucket such as `"1536x1024"` (converted to Bailian's `"1536*1024"`).
     pub size: &'a str,
     pub image_jpeg: &'a [u8],
+    /// Optional style reference image (Image 2), already encoded as JPEG.
+    pub reference_jpeg: Option<&'a [u8]>,
     pub cancel: &'a AtomicBool,
     pub trace: TraceFn<'a>,
 }
@@ -343,18 +345,29 @@ fn is_image_model(id: &str) -> bool {
 }
 
 /// Build the JSON request body. Kept as a separate function so the structure is
-/// covered by unit tests without any network access.
-fn build_payload(model: &str, prompt: &str, size: &str, image_jpeg: &[u8], n: usize) -> Value {
-    let image = format!("data:image/jpeg;base64,{}", STANDARD.encode(image_jpeg));
+/// covered by unit tests without any network access. Image 1 is the source
+/// photo; an optional Image 2 is the style reference.
+fn build_payload(
+    model: &str,
+    prompt: &str,
+    size: &str,
+    image_jpeg: &[u8],
+    reference_jpeg: Option<&[u8]>,
+    n: usize,
+) -> Value {
+    let source = format!("data:image/jpeg;base64,{}", STANDARD.encode(image_jpeg));
+    let mut content = vec![json!({"image": source})];
+    if let Some(reference) = reference_jpeg.filter(|bytes| !bytes.is_empty()) {
+        let reference_data = format!("data:image/jpeg;base64,{}", STANDARD.encode(reference));
+        content.push(json!({"image": reference_data}));
+    }
+    content.push(json!({"text": prompt}));
     json!({
         "model": model,
         "input": {
             "messages": [{
                 "role": "user",
-                "content": [
-                    {"image": image},
-                    {"text": prompt}
-                ]
+                "content": content
             }]
         },
         "parameters": {
@@ -368,19 +381,32 @@ fn build_payload(model: &str, prompt: &str, size: &str, image_jpeg: &[u8], n: us
 
 async fn bailian_post(client: &Client, ctx: &BailianCallContext<'_>, n: usize) -> Result<Value, Failure> {
     check_cancel(ctx.cancel).map_err(|_| Failure::cancelled())?;
-    let body = build_payload(ctx.model, ctx.prompt, ctx.size, ctx.image_jpeg, n);
+    let reference = ctx.reference_jpeg.filter(|bytes| !bytes.is_empty());
+    let body = build_payload(ctx.model, ctx.prompt, ctx.size, ctx.image_jpeg, reference, n);
+    let image_summary = match reference {
+        Some(bytes) => format!(
+            "image=data URL ×2（原片 {} + 参考图 {}）",
+            kb(ctx.image_jpeg.len()),
+            kb(bytes.len())
+        ),
+        None => format!("image=data URL（{}）", kb(ctx.image_jpeg.len())),
+    };
     trace(
         ctx,
         TraceEvent::new(
             "info",
             "request",
-            "百炼请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation",
+            if reference.is_some() {
+                "百炼请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation（原片 + 参考图）"
+            } else {
+                "百炼请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation"
+            },
             Some(format!(
-                "application/json · model={} · n={} · size={} · image=data URL（{}） · prompt={} 字符 · prompt_extend=false · watermark=false · 等待模型响应…",
+                "application/json · model={} · n={} · size={} · {} · prompt={} 字符 · prompt_extend=false · watermark=false · 等待模型响应…",
                 ctx.model,
                 n.clamp(1, 6),
                 bailian_size(ctx.size),
-                kb(ctx.image_jpeg.len()),
+                image_summary,
                 ctx.prompt.chars().count()
             )),
         ),
@@ -756,7 +782,7 @@ mod tests {
 
     #[test]
     fn payload_uses_data_url_text_and_parameters() {
-        let payload = build_payload("qwen-image-2.0-pro", "精修提示词", "1536x1024", b"hello", 2);
+        let payload = build_payload("qwen-image-2.0-pro", "精修提示词", "1536x1024", b"hello", None, 2);
         assert_eq!(payload["model"], "qwen-image-2.0-pro");
         assert_eq!(payload["parameters"]["n"], 2);
         assert_eq!(payload["parameters"]["size"], "1536*1024");
@@ -767,8 +793,23 @@ mod tests {
         assert_eq!(content[0]["image"], "data:image/jpeg;base64,aGVsbG8=");
         assert_eq!(content[1]["text"], "精修提示词");
         // n is clamped to the documented 1..=6 range.
-        assert_eq!(build_payload("m", "p", "1024x1024", b"x", 99)["parameters"]["n"], 6);
-        assert_eq!(build_payload("m", "p", "1024x1024", b"x", 0)["parameters"]["n"], 1);
+        assert_eq!(build_payload("m", "p", "1024x1024", b"x", None, 99)["parameters"]["n"], 6);
+        assert_eq!(build_payload("m", "p", "1024x1024", b"x", None, 0)["parameters"]["n"], 1);
+    }
+
+    #[test]
+    fn payload_adds_reference_as_second_image_before_text() {
+        let payload = build_payload("qwen-image-3.0", "参考图风格", "1024x1536", b"source", Some(b"ref"), 2);
+        let content = payload["input"]["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[0]["image"], "data:image/jpeg;base64,c291cmNl");
+        assert_eq!(content[1]["image"], "data:image/jpeg;base64,cmVm");
+        assert_eq!(content[2]["text"], "参考图风格");
+        assert_eq!(payload["parameters"]["n"], 2);
+
+        // An empty reference slice is treated as no reference.
+        let empty_ref = build_payload("m", "p", "1024x1024", b"source", Some(b""), 1);
+        assert_eq!(empty_ref["input"]["messages"][0]["content"].as_array().unwrap().len(), 2);
     }
 
     #[test]

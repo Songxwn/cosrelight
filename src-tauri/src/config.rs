@@ -492,19 +492,25 @@ pub fn has_api_key(cfg: &Config) -> bool {
     effective_api_key(cfg).is_some()
 }
 
-/// Store a new secret for the active provider. On Windows it goes to Windows
+/// Store a new secret for a specific provider. On Windows it goes to Windows
 /// Credential Manager (falling back to config only if that fails); on Android
 /// and other platforms it is kept in the app-private config fallback field.
-pub fn store_api_key(cfg: &mut Config, key: &str) {
+pub fn store_api_key_for(cfg: &mut Config, provider: &str, key: &str) {
     let key = key.trim();
     if key.is_empty() {
         return;
     }
-    let provider = cfg.provider.clone();
+    let provider = normalize_provider(provider);
     match keyring_set_for(&provider, key) {
         Ok(()) => set_fallback_key(cfg, &provider, None),
         Err(_) => set_fallback_key(cfg, &provider, Some(key.to_string())),
     }
+}
+
+/// Store a new secret for the active provider.
+pub fn store_api_key(cfg: &mut Config, key: &str) {
+    let provider = cfg.provider.clone();
+    store_api_key_for(cfg, &provider, key);
 }
 
 pub fn clear_api_key(cfg: &mut Config) {

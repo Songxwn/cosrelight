@@ -18,8 +18,9 @@ use crate::image_ops::{
     load_from_bytes, load_normalized, parse_aspect, request_size, resize_long_edge, save_export,
 };
 use crate::library::{
-    attach_all_previews, attach_candidate_thumbs, attach_thumbs, cleanup_working_files,
-    clear_candidate_thumbs, preview_files, save_candidate_thumb, save_library, save_preview_pair,
+    attach_all_previews, attach_candidate_thumbs, attach_reference_thumb, attach_thumbs,
+    cleanup_working_files, clear_candidate_thumbs, preview_files, reference_thumb_path,
+    save_candidate_thumb, save_library, save_preview_pair, save_reference_thumb,
 };
 use crate::logging;
 use crate::models::{
@@ -33,6 +34,8 @@ use crate::raw_ops::{is_supported_input, load_input_normalized, picker_extension
 use crate::AppState;
 
 const MAX_CUSTOM_PROMPT_CHARS: usize = 1000;
+const REFERENCE_MAX_EDGE: u32 = 2048;
+const REFERENCE_JPEG_QUALITY: u8 = 92;
 
 fn lock_config(state: &AppState) -> Result<Config, String> {
     state
@@ -77,6 +80,67 @@ fn clean_highp_variant(raw: &str) -> String {
     } else {
         "cg".to_string()
     }
+}
+
+fn clean_reference_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let mut out: String = trimmed.chars().take(120).collect();
+    if out.is_empty() {
+        out = "参考图".to_string();
+    }
+    out
+}
+
+/// Delete the temporary copy made for an Android SAF selection once it has been
+/// imported or stored as a reference. Desktop paths are left untouched.
+fn cleanup_picked_copy(data_dir: &Path, path: &Path) {
+    let pick_root = data_dir.join("picked");
+    if !path.starts_with(&pick_root) {
+        return;
+    }
+    match path.parent() {
+        Some(parent) if parent != pick_root => {
+            let _ = fs::remove_dir_all(parent);
+        }
+        _ => {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Remove stored reference blobs (and their thumbnails) no photo points to.
+fn gc_reference_files(state: &AppState, photos: &[Photo]) {
+    let live: HashSet<String> = photos
+        .iter()
+        .filter_map(|photo| photo.reference_path.clone())
+        .filter(|path| !path.is_empty())
+        .collect();
+    let Ok(entries) = fs::read_dir(&state.references_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let path_string = path.to_string_lossy().into_owned();
+        if live.contains(&path_string) {
+            continue;
+        }
+        let thumb = reference_thumb_path(&state.previews_dir, &path_string);
+        let _ = fs::remove_file(&path);
+        if thumb.is_file() {
+            let _ = fs::remove_file(thumb);
+        }
+    }
+}
+
+/// Attach transient previews to a photo returned from a reference command.
+fn with_preview_payloads(previews_dir: &Path, mut photo: Photo) -> Photo {
+    attach_thumbs(previews_dir, &mut photo);
+    attach_candidate_thumbs(previews_dir, &mut photo);
+    attach_reference_thumb(previews_dir, &mut photo);
+    photo
 }
 
 fn protocol_display(protocol: &str) -> &'static str {
@@ -141,6 +205,7 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
     for photo in photos.iter_mut() {
         attach_thumbs(&state.previews_dir, photo);
         attach_candidate_thumbs(&state.previews_dir, photo);
+        attach_reference_thumb(&state.previews_dir, photo);
     }
     let logs = logging::tail_logs(&state.data_dir, 250);
     Ok(Bootstrap {
@@ -421,6 +486,36 @@ pub async fn pick_images(
     }
 }
 
+/// Pick a single style reference image. Uses the same formats as source
+/// imports (including camera RAW) and the Android SAF picker on mobile.
+#[tauri::command]
+pub async fn pick_reference_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let paths = android_pick_images(&app, &state).await?;
+        let mut paths = paths.into_iter();
+        let first = paths.next();
+        // Keep only the first file if the system picker allowed multiple items.
+        for extra in paths {
+            cleanup_picked_copy(&state.data_dir, Path::new(&extra));
+        }
+        Ok(first)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &state);
+        let extensions = picker_extensions();
+        Ok(rfd::FileDialog::new()
+            .set_title("选择参考图（风格参考 · 支持 JPG / PNG / WebP / TIFF 与相机 RAW）")
+            .add_filter("图片与相机 RAW", &extensions)
+            .pick_file()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
+}
+
 #[cfg(target_os = "android")]
 fn sanitize_picked_file_name(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
@@ -551,9 +646,8 @@ pub async fn import_images(
     let mut imported: Vec<Photo> = Vec::new();
     let mut failed: Vec<ImportFailure> = Vec::new();
 
-    // Android picker copies selected documents into this cache directory; it is
-    // safe to delete each temporary copy once the import attempt has finished.
-    let pick_cache_root = state.data_dir.join("picked");
+    // Android picker copies selected documents into the `picked/` cache; each
+    // temporary copy can be deleted once its import attempt has finished.
     for raw in paths {
         let path = PathBuf::from(&raw);
         let fallback_name = path
@@ -561,16 +655,7 @@ pub async fn import_images(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| raw.clone());
         let attempt = import_one(state_ref, &path);
-        if path.starts_with(&pick_cache_root) {
-            match path.parent() {
-                Some(parent) if parent != pick_cache_root => {
-                    let _ = fs::remove_dir_all(parent);
-                }
-                _ => {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
+        cleanup_picked_copy(&state.data_dir, &path);
         match attempt {
             Ok(photo) => imported.push(photo),
             Err(error) => failed.push(ImportFailure {
@@ -639,6 +724,192 @@ pub fn update_photo_options(
     Ok(())
 }
 
+/// Attach (or replace) a style reference image for one or more photos. The
+/// selected file is decoded, orientation-normalized and stored as a compact
+/// JPEG under `references/`; synced photos share the same stored blob.
+#[tauri::command]
+pub async fn set_photo_reference(
+    ids: Vec<String>,
+    source_path: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<Photo>, String> {
+    let state_ref: &AppState = &state;
+    let wanted: HashSet<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+    if wanted.is_empty() {
+        return Err("没有可应用参考图的照片。".to_string());
+    }
+    let source = PathBuf::from(&source_path);
+
+    let prepared = (|| -> Result<(String, String, u32, u32, PathBuf), String> {
+        if !source.is_file() {
+            return Err("参考图文件不存在或已被移动。".to_string());
+        }
+        if !is_supported_input(&source) {
+            return Err(
+                "参考图格式不支持，请使用 JPG / PNG / WebP / BMP / TIFF / GIF，或相机 RAW（CR2 / CR3 / NEF / ARW / RAF / ORF / RW2 / DNG 等）"
+                    .to_string(),
+            );
+        }
+        let img = load_input_normalized(&source).map_err(|e| format!("无法读取参考图：{e}"))?;
+        if img.width() < 32 || img.height() < 32 {
+            return Err("参考图尺寸过小（至少需要 32×32 像素）".to_string());
+        }
+        let prepared = fit_within(img, REFERENCE_MAX_EDGE);
+        let (ref_w, ref_h) = (prepared.width(), prepared.height());
+        let bytes = encode_jpeg(&prepared, REFERENCE_JPEG_QUALITY)
+            .map_err(|e| format!("参考图编码失败：{e}"))?;
+        fs::create_dir_all(&state_ref.references_dir)
+            .map_err(|e| format!("无法创建参考图目录: {e}"))?;
+        let blob_path = state_ref
+            .references_dir
+            .join(format!("{}.jpg", Uuid::new_v4()));
+        fs::write(&blob_path, bytes).map_err(|e| format!("无法保存参考图: {e}"))?;
+        let blob_string = blob_path.to_string_lossy().into_owned();
+        if let Err(error) = save_reference_thumb(&state_ref.previews_dir, &blob_string, &prepared) {
+            let _ = fs::remove_file(&blob_path);
+            return Err(error);
+        }
+        let name = source
+            .file_name()
+            .map(|n| clean_reference_name(&n.to_string_lossy()))
+            .unwrap_or_else(|| "参考图".to_string());
+        Ok((blob_string, name, ref_w, ref_h, blob_path))
+    })();
+
+    let (blob_string, name, ref_w, ref_h, blob_path) = match prepared {
+        Ok(value) => value,
+        Err(error) => {
+            cleanup_picked_copy(&state_ref.data_dir, &source);
+            return Err(error);
+        }
+    };
+    cleanup_picked_copy(&state_ref.data_dir, &source);
+
+    let updated = {
+        let mut photos = state.photos.lock().map_err(|_| lock_error())?;
+        let mut updated: Vec<Photo> = Vec::new();
+        for photo in photos.iter_mut() {
+            if wanted.contains(&photo.id) {
+                photo.reference_path = Some(blob_string.clone());
+                photo.reference_name = name.clone();
+                photo.reference_width = ref_w;
+                photo.reference_height = ref_h;
+                updated.push(photo.clone());
+            }
+        }
+        if updated.is_empty() {
+            let _ = fs::remove_file(&blob_path);
+            let _ = fs::remove_file(reference_thumb_path(&state_ref.previews_dir, &blob_string));
+            return Err("照片不在队列中，可能已被移除。".to_string());
+        }
+        if let Err(error) = save_library(&state_ref.data_dir, &photos) {
+            let _ = fs::remove_file(&blob_path);
+            let _ = fs::remove_file(reference_thumb_path(&state_ref.previews_dir, &blob_string));
+            return Err(error);
+        }
+        let remaining = photos.clone();
+        drop(photos);
+        gc_reference_files(state_ref, &remaining);
+        updated
+    };
+    let previews_dir = &state_ref.previews_dir;
+    Ok(updated
+        .into_iter()
+        .map(|photo| with_preview_payloads(previews_dir, photo))
+        .collect())
+}
+
+/// Remove the style reference image from the selected photos.
+#[tauri::command]
+pub fn clear_photo_reference(
+    ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<Photo>, String> {
+    let state_ref: &AppState = &state;
+    let wanted: HashSet<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+    let updated = {
+        let mut photos = state.photos.lock().map_err(|_| lock_error())?;
+        let mut updated: Vec<Photo> = Vec::new();
+        for photo in photos.iter_mut() {
+            if wanted.contains(&photo.id) {
+                photo.reference_path = None;
+                photo.reference_name.clear();
+                photo.reference_width = 0;
+                photo.reference_height = 0;
+                photo.reference_thumb = None;
+                updated.push(photo.clone());
+            }
+        }
+        if !updated.is_empty() {
+            save_library(&state_ref.data_dir, &photos)?;
+        }
+        let remaining = photos.clone();
+        drop(photos);
+        if !updated.is_empty() {
+            gc_reference_files(state_ref, &remaining);
+        }
+        updated
+    };
+    let previews_dir = &state_ref.previews_dir;
+    Ok(updated
+        .into_iter()
+        .map(|photo| with_preview_payloads(previews_dir, photo))
+        .collect())
+}
+
+/// Copy the reference fields (including "none") from one photo to others. Used
+/// by "sync all" and by newly imported photos inheriting the current style.
+#[tauri::command]
+pub fn copy_reference(
+    ids: Vec<String>,
+    from_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<Photo>, String> {
+    let state_ref: &AppState = &state;
+    let wanted: HashSet<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+    let updated = {
+        let mut photos = state.photos.lock().map_err(|_| lock_error())?;
+        let source = photos
+            .iter()
+            .find(|photo| photo.id == from_id)
+            .cloned()
+            .ok_or_else(|| "参考图来源照片不在队列中，可能已被移除。".to_string())?;
+        let mut changed = false;
+        let mut updated: Vec<Photo> = Vec::new();
+        for photo in photos.iter_mut() {
+            if !wanted.contains(&photo.id) {
+                continue;
+            }
+            if photo.reference_path != source.reference_path
+                || photo.reference_name != source.reference_name
+                || photo.reference_width != source.reference_width
+                || photo.reference_height != source.reference_height
+            {
+                changed = true;
+            }
+            photo.reference_path = source.reference_path.clone();
+            photo.reference_name = source.reference_name.clone();
+            photo.reference_width = source.reference_width;
+            photo.reference_height = source.reference_height;
+            updated.push(photo.clone());
+        }
+        if changed {
+            save_library(&state_ref.data_dir, &photos)?;
+        }
+        let remaining = photos.clone();
+        drop(photos);
+        if changed {
+            gc_reference_files(state_ref, &remaining);
+        }
+        updated
+    };
+    let previews_dir = &state_ref.previews_dir;
+    Ok(updated
+        .into_iter()
+        .map(|photo| with_preview_payloads(previews_dir, photo))
+        .collect())
+}
+
 #[tauri::command]
 pub fn remove_photo(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let removed = {
@@ -648,13 +919,16 @@ pub fn remove_photo(id: String, state: State<'_, AppState>) -> Result<(), String
             Some(index) => {
                 let photo = photos.remove(index);
                 save_library(&state.data_dir, &photos)?;
-                Some(photo)
+                let remaining = photos.clone();
+                (Some(photo), remaining)
             }
-            None => None,
+            None => (None, Vec::new()),
         }
     };
-    if let Some(photo) = removed {
+    let (photo, remaining) = removed;
+    if let Some(photo) = photo {
         cleanup_working_files(&state.previews_dir, &photo);
+        gc_reference_files(&state, &remaining);
     }
     Ok(())
 }
@@ -672,7 +946,7 @@ pub fn clear_library(state: State<'_, AppState>) -> Result<(), String> {
         cleanup_working_files(&state.previews_dir, photo);
     }
     // Sweep any orphaned working files as well (never touches exported files).
-    for dir in [&state.previews_dir, &state.originals_dir] {
+    for dir in [&state.previews_dir, &state.originals_dir, &state.references_dir] {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -891,15 +1165,54 @@ async fn run_retouch(
         None
     };
     let (input_jpeg, api_w, api_h) = encode_upload(&api_input, limit)?;
-    let prompt = if is_bailian {
-        presets::build_bailian_prompt(preset, custom_prompt, aspect, highp_variant, zoom_subject)
+
+    // Optional style reference: decoded from the stored normalized copy, fitted
+    // to the upload edge and encoded as its own JPEG. It is never cropped with
+    // the source and never affects the before/after comparison framing.
+    let reference = match photo.reference_path.as_deref().filter(|path| !path.is_empty()) {
+        Some(path) => {
+            let ref_path = Path::new(path);
+            if !ref_path.is_file() {
+                return Err("参考图文件不存在，请移除参考图或重新选择。".to_string());
+            }
+            let ref_img = load_normalized(ref_path).map_err(|e| format!("无法读取参考图：{e}"))?;
+            let ref_fit = fit_within(ref_img, cfg.input_edge);
+            let (ref_jpeg, ref_w, ref_h) = encode_upload(&ref_fit, limit)
+                .map_err(|e| format!("参考图无法压缩上传：{e}"))?;
+            Some((ref_jpeg, ref_w, ref_h))
+        }
+        None => None,
+    };
+    let has_reference = reference.is_some();
+    let reference_name = if has_reference {
+        let name = photo.reference_name.trim();
+        if name.is_empty() {
+            "参考图".to_string()
+        } else {
+            name.to_string()
+        }
     } else {
-        let mut text = presets::build_prompt(preset, custom_prompt, aspect, highp_variant);
+        String::new()
+    };
+    let reference_jpeg: Option<&[u8]> = reference.as_ref().map(|(bytes, _, _)| bytes.as_slice());
+    let prompt = if is_bailian {
+        presets::build_bailian_prompt(
+            preset,
+            custom_prompt,
+            aspect,
+            highp_variant,
+            zoom_subject,
+            has_reference,
+        )
+    } else {
+        let mut text =
+            presets::build_prompt_with_reference(preset, custom_prompt, aspect, highp_variant, has_reference);
         if zoom_subject {
             text.push_str(presets::SUBJECT_ZOOM_PROMPT_EN);
         }
         text
     };
+    let ref_note = if has_reference { " · 参考图" } else { "" };
     let size = request_size(aspect, target_w, target_h);
     let active_model = cfg.active_model().to_string();
     let provider = provider_label(&cfg.provider);
@@ -913,6 +1226,14 @@ async fn run_retouch(
     } else {
         ""
     };
+    let reference_detail = match reference.as_ref() {
+        Some((ref_jpeg, ref_w, ref_h)) => format!(
+            " · 参考图「{}」（仅风格参考，上传 {ref_w}×{ref_h} · {:.0} KB）",
+            preview_chars(&reference_name, 40),
+            ref_jpeg.len() as f64 / 1024.0
+        ),
+        None => String::new(),
+    };
 
     logging::emit(
         app,
@@ -921,11 +1242,11 @@ async fn run_retouch(
         "start",
         Some(photo),
         format!(
-            "开始精修 · {}{}{} · {} 张候选",
-            preset.name, variant_note, zoom_note, output_count
+            "开始精修 · {}{}{}{} · {} 张候选",
+            preset.name, variant_note, zoom_note, ref_note, output_count
         ),
         Some(format!(
-            "原片 {src_w}×{src_h}{zoom_detail} → 送修 {aspect_label} {target_w}×{target_h} · 上传副本 {api_w}×{api_h}（{:.0} KB） · 导出 {}/{} · 平台 {} · 模型 {} · 协议 {}",
+            "原片 {src_w}×{src_h}{zoom_detail} → 送修 {aspect_label} {target_w}×{target_h} · 上传副本 {api_w}×{api_h}（{:.0} KB）{reference_detail} · 导出 {}/{} · 平台 {} · 模型 {} · 协议 {}",
             input_jpeg.len() as f64 / 1024.0,
             cfg.export_format.to_uppercase(),
             export_size_display(&cfg.export_size),
@@ -951,10 +1272,11 @@ async fn run_retouch(
         Some(photo),
         format!("提示词已编译 · {} 字符", prompt.chars().count()),
         Some(format!(
-            "方案：{}{}{} · 规则：{} · 平台：{} · 补充要求：{} 字符\n{}",
+            "方案：{}{}{}{} · 规则：{} · 平台：{} · 补充要求：{} 字符\n{}",
             preset.name,
             variant_note,
             zoom_note,
+            ref_note,
             contract_name,
             provider,
             custom_prompt.chars().count(),
@@ -991,6 +1313,7 @@ async fn run_retouch(
                 prompt: &prompt,
                 size,
                 image_jpeg: &input_jpeg,
+                reference_jpeg,
                 cancel: &state.cancel,
                 trace: &trace,
             },
@@ -1009,6 +1332,7 @@ async fn run_retouch(
                 prompt: &prompt,
                 size,
                 image_jpeg: &input_jpeg,
+                reference_jpeg,
                 cancel: &state.cancel,
                 trace: &trace,
             },
@@ -1165,6 +1489,7 @@ async fn run_retouch(
             model: active_model.clone(),
             protocol: protocol_used.clone(),
             prompt: prompt.clone(),
+            reference_name: reference_name.clone(),
         });
     }
 
@@ -1199,10 +1524,11 @@ async fn run_retouch(
         Some(photo),
         format!("精修完成 · 总耗时 {:.1}s", duration_ms as f64 / 1000.0),
         Some(format!(
-            "方案：{}{}{} · 平台：{} · 模型：{} · 实际协议：{} · 候选 {candidate_total} 张（已选 1/{candidate_total}） · 当前成片 {first_w}×{first_h} · 历史版本：{}",
+            "方案：{}{}{}{} · 平台：{} · 模型：{} · 实际协议：{} · 候选 {candidate_total} 张（已选 1/{candidate_total}） · 当前成片 {first_w}×{first_h} · 历史版本：{}",
             preset.name,
             variant_note,
             zoom_note,
+            ref_note,
             provider,
             active_model,
             actual_protocol,
@@ -1453,4 +1779,146 @@ pub fn open_file_location(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
     logging::clear_logs(&state.data_dir)
+}
+
+#[tauri::command]
+pub async fn check_github_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::updater::UpdateInfo, String> {
+    let client = newapi::build_client(45)?;
+    match crate::updater::check_update(&client, env!("CARGO_PKG_VERSION")).await {
+        Ok(info) => {
+            if info.has_update {
+                let asset_note = if info.can_auto_install {
+                    format!(" · 安装包 {}", info.asset_name)
+                } else {
+                    " · 当前平台没有可自动安装的安装包".to_string()
+                };
+                logging::emit(
+                    &app,
+                    &state.data_dir,
+                    "info",
+                    "update",
+                    None,
+                    format!(
+                        "发现新版本 v{}（当前 v{}）",
+                        info.latest_version, info.current_version
+                    ),
+                    Some(format!("GitHub Release · 可一键自动更新{asset_note}")),
+                );
+            }
+            Ok(info)
+        }
+        Err(error) => {
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "warn",
+                "update",
+                None,
+                "检查 GitHub 更新失败",
+                Some(error.clone()),
+            );
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    version: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::updater::UpdateInstallResult, String> {
+    let client = newapi::build_client(300)?;
+    logging::emit(
+        &app,
+        &state.data_dir,
+        "info",
+        "update",
+        None,
+        format!("开始下载 GitHub 更新 v{version}"),
+        Some("从 GitHub Release 下载当前平台安装包，校验 SHA-256 后自动安装。".to_string()),
+    );
+    match crate::updater::download_and_install(&app, &client, &version).await {
+        Ok(result) => {
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "success",
+                "update",
+                None,
+                format!("更新 v{} 已下载并校验，准备安装", result.version),
+                Some(format!("安装包 {} · {}", result.asset_name, result.message)),
+            );
+            Ok(result)
+        }
+        Err(error) => {
+            logging::emit(
+                &app,
+                &state.data_dir,
+                "error",
+                "update",
+                None,
+                format!("更新 v{version} 下载或安装失败"),
+                Some(error.clone()),
+            );
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn open_update_page(app: AppHandle, version: String) -> Result<(), String> {
+    crate::updater::open_release_page(&app, &version)
+}
+
+/// Manually generate a configuration QR code (desktop → mobile transfer). The
+/// SVG data URL embeds the saved API keys, so it is only created on demand and
+/// never logged or persisted.
+#[tauri::command]
+pub fn generate_config_qr(
+    state: State<'_, AppState>,
+) -> Result<crate::config_qr::ConfigQrResult, String> {
+    let cfg = lock_config(&state)?;
+    crate::config_qr::generate_qr(&cfg)
+}
+
+/// Validate and import a scanned configuration QR payload on the phone. Only
+/// connection/export preferences and non-empty API keys are applied; the local
+/// output directory and any existing key not present in the QR are preserved.
+#[tauri::command]
+pub fn import_config_from_qr(
+    payload: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<crate::models::PublicSettings, String> {
+    let parsed = crate::config_qr::parse_payload(&payload)?;
+    let mut cfg = state.config.lock().map_err(|_| lock_error())?;
+    crate::config_qr::apply_payload(&mut cfg, &parsed)?;
+    cfg.normalize(&state.default_output_dir);
+    cfg.save(&state.data_dir)?;
+    let public = cfg.public();
+    drop(cfg);
+    let provider_label = if public.provider == PROVIDER_BAILIAN {
+        "阿里云百炼"
+    } else {
+        "New API"
+    };
+    logging::emit(
+        &app,
+        &state.data_dir,
+        "success",
+        "config",
+        None,
+        "已从二维码导入配置",
+        Some(format!(
+            "当前平台 {} · New API {} · 百炼 {}（登录密钥未写入日志）",
+            provider_label,
+            if public.has_api_key_newapi { "已配置" } else { "未配置" },
+            if public.has_api_key_bailian { "已配置" } else { "未配置" },
+        )),
+    );
+    Ok(public)
 }

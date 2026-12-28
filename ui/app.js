@@ -118,6 +118,8 @@
       '<path d="M6 3.5h8l4 4V20.5H6V3.5z"/><path d="M14 3.5v4h4"/><path d="M9 12h6M9 15.5h6"/>',
     image:
       '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="8.8" cy="9.6" r="1.5"/><path d="M4.5 17l4.6-4.4 3.4 3.2 2.7-2.5 4.3 4"/>',
+    imagePlus:
+      '<rect x="3" y="6" width="15" height="13" rx="3"/><circle cx="7.6" cy="10.2" r="1.4"/><path d="M3.8 16.6l4.1-3.9 3 2.8 2.4-2.2 3.9 3.6"/><path d="M19.5 2.8v5M17 5.3h5"/>',
     zap: '<path d="M13.2 2.8L4.8 13.5h6.3l-.9 7.7 8.9-11h-6.6l.7-7.4z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.3 2"/>',
@@ -147,6 +149,9 @@
     download: '<path d="M12 3.5v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 19.5h16"/>',
     terminal: '<path d="M3.5 5.5h17v13h-17z" rx="2"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/>',
     copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 00-2-2h-7a2 2 0 00-2 2v7a2 2 0 002 2h2"/>',
+    external:
+      '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h4"/>',
+    qr: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.3"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.3"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.3"/><rect x="13.5" y="13.5" width="3" height="3" rx=".6"/><rect x="17.5" y="17.5" width="3" height="3" rx=".6"/><path d="M13.5 18.2h1.6M18.2 13.5v1.6"/>',
   };
 
   const LOGO_STAR =
@@ -282,7 +287,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.3.1",
+    version: "0.4.0",
     platform: "windows",
     settings: null,
     presets: [],
@@ -300,6 +305,11 @@
     bailianModels: [],
     batch: idleBatch(),
     importBusy: false,
+    referenceBusy: false,
+    configQr: null,
+    configQrLoading: false,
+    configQrError: null,
+    configQrBusy: false,
     guideRendered: false,
     planOpen: false,
     logs: [],
@@ -307,6 +317,15 @@
     logDrawerOpen: false,
     unreadLogs: 0,
     hudSession: null,
+    update: {
+      checking: false,
+      checked: false,
+      info: null,
+      installing: false,
+      progress: null,
+      error: null,
+      installedResult: null,
+    },
   };
 
   let modalKind = null;
@@ -399,6 +418,33 @@
   function currentOptions() {
     const p = getActivePhoto();
     return p ? pickOptions(p) : { ...state.draftOptions };
+  }
+
+  function copyReferenceFields(target, source) {
+    target.referencePath = (source && source.referencePath) || null;
+    target.referenceName = (source && source.referenceName) || "";
+    target.referenceWidth = Number(source && source.referenceWidth) || 0;
+    target.referenceHeight = Number(source && source.referenceHeight) || 0;
+    target.referenceThumb = (source && source.referenceThumb) || null;
+  }
+
+  function mergeReferenceUpdates(updatedPhotos) {
+    for (const updated of updatedPhotos || []) {
+      const photo = updated && getPhoto(updated.id);
+      if (!photo) continue;
+      copyReferenceFields(photo, updated);
+    }
+  }
+
+  function referenceInfo(photo) {
+    if (!photo || !photo.referencePath) return null;
+    return {
+      path: photo.referencePath,
+      name: photo.referenceName || "参考图",
+      width: Number(photo.referenceWidth) || 0,
+      height: Number(photo.referenceHeight) || 0,
+      thumb: photo.referenceThumb || null,
+    };
   }
 
   function isConfigured() {
@@ -501,6 +547,13 @@
     const root = $("#modalRoot");
     if (root) root.innerHTML = "";
     if (!fromHistory) dismissModalHistory();
+    if (modalKind === "configqr") {
+      // The QR SVG data URL embeds API keys in plain text; drop it as soon as
+      // the dialog closes so it does not linger in memory or the DOM.
+      state.configQr = null;
+      state.configQrLoading = false;
+      state.configQrError = null;
+    }
     modalKind = null;
     settingsClearKey = false;
     settingsDirty = false;
@@ -599,9 +652,10 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.3.1"}`;
+    if (version) version.textContent = `v${state.version || "0.4.0"}`;
     updateNavBadges();
     updateLogButton();
+    updateTopbarButton();
   }
 
   function updateNavBadges() {
@@ -840,7 +894,7 @@
     const mode = canCompare ? state.compareMode : "before";
 
     const meta = p
-      ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.zoomSubject ? `<i></i><span>拉近人物</span>` : ""}${Array.isArray(p.candidates) && p.candidates.length > 1 ? `<i></i><span>候选 ${Math.min(Number(p.selectedCandidate) || 0, p.candidates.length - 1) + 1}/${p.candidates.length}</span>` : ""}${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
+      ? `<span>${p.width || "?"} × ${p.height || "?"}</span><i></i><span>${esc(preset.name)}</span>${p.zoomSubject ? `<i></i><span>拉近人物</span>` : ""}${p.referencePath ? `<i></i><span>参考图</span>` : ""}${Array.isArray(p.candidates) && p.candidates.length > 1 ? `<i></i><span>候选 ${Math.min(Number(p.selectedCandidate) || 0, p.candidates.length - 1) + 1}/${p.candidates.length}</span>` : ""}${p.outputWidth ? `<i></i><span>成片 ${p.outputWidth} × ${p.outputHeight}</span>` : ""}${p.durationMs ? `<i></i><span>${formatDuration(p.durationMs)}</span>` : ""}${p.modelUsed ? `<i></i><span>${esc(p.modelUsed)}</span>` : ""}`
       : `<span>支持 JPG / PNG / WebP / TIFF 与相机 RAW（CR2 / CR3 / NEF / ARW / RAF / DNG 等） · 可多选或直接拖入</span>`;
 
     toolbar.innerHTML = `
@@ -1096,9 +1150,9 @@
       const isAfter = mode === "after";
       const src = isAfter ? preview.after : preview.before;
       let badge;
-      if (processing) badge = `${icon("wand")} 正在精修 · ${esc(getPreset(p.presetId).name)}${p.zoomSubject ? " · 拉近人物" : ""}`;
+      if (processing) badge = `${icon("wand")} 正在精修 · ${esc(getPreset(p.presetId).name)}${p.zoomSubject ? " · 拉近人物" : ""}${p.referencePath ? " · 参考图" : ""}`;
       else if (isAfter) badge = `${icon("sparkles")} 成片${candidateNote}${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}`;
-      else badge = `${icon("image")} 原图${p.aspect && p.aspect !== "original" ? " · 同裁剪" : ""}${p.zoomSubject ? " · 拉近构图" : ""}${hasAfter ? "" : " · 未精修"}`;
+      else badge = `${icon("image")} 原图${p.aspect && p.aspect !== "original" ? " · 同裁剪" : ""}${p.zoomSubject ? " · 拉近构图" : ""}${p.referencePath ? " · 带参考图" : ""}${hasAfter ? "" : " · 未精修"}`;
       canvas = `<div class="viewer-canvas">
         <div class="single-frame">
           <img src="${src}" alt="${isAfter ? "成片" : "原图"}" draggable="false" />
@@ -1140,7 +1194,7 @@
           <div class="hud-metrics">
             ${batchChip}
             <span class="hud-chip hud-chip-name" title="${esc(p.name)}">${esc(truncate(p.name, 20))}</span>
-            <span class="hud-chip hud-chip-accent">${esc(preset.name)}${esc(variantLabel)}${p.zoomSubject ? " · 拉近人物" : ""}</span>
+            <span class="hud-chip hud-chip-accent">${esc(preset.name)}${esc(variantLabel)}${p.zoomSubject ? " · 拉近人物" : ""}${p.referencePath ? " · 参考图" : ""}</span>
             <span class="hud-chip hud-chip-timer">T+ <b id="procElapsed">${elapsed}s</b></span>
           </div>
         </div>
@@ -1600,6 +1654,8 @@
     const syncChecked = state.syncAll ? "checked" : "";
     const zoomOn = !!opt.zoomSubject;
     const outputCount = clampOutputCount(opt.outputCount);
+    const ref = referenceInfo(p);
+    const refLocked = locked || !p;
     const aspectHint = opt.aspect === "original" ? "保留原片构图" : "先裁切，再送修 · 同裁剪对比";
     const logoProvider = providerFullName(activeProvider(state.settings));
 
@@ -1695,6 +1751,40 @@
         </div>
       </section>
 
+      <section class="inspector-section reference-section">
+        <div class="sec-head">
+          <div><span class="eyebrow">REFERENCE</span><h2>参考图 <em>可选 · 风格参考</em></h2></div>
+          ${ref ? `<button class="link-btn danger-link" type="button" data-reference-action="remove" ${refLocked ? "disabled" : ""}>${icon("trash")} 移除</button>` : ""}
+        </div>
+        ${
+          ref
+            ? `<div class="reference-card">
+                <button class="reference-thumb" type="button" data-reference-action="replace" title="点击更换参考图" ${refLocked ? "disabled" : ""}>
+                  ${ref.thumb ? `<img src="${ref.thumb}" alt="参考图预览" draggable="false" />` : `<span class="reference-thumb-empty">${icon("image")}</span>`}
+                  <span class="reference-badge">${icon("palette")} 参考图</span>
+                </button>
+                <div class="reference-info">
+                  <strong title="${esc(ref.name)}">${esc(ref.name)}</strong>
+                  <small>${ref.width && ref.height ? `${ref.width}×${ref.height} · ` : ""}已附加，将与原片一起发送给模型</small>
+                  <div class="reference-actions">
+                    <button class="btn btn-small btn-soft" type="button" data-reference-action="replace" ${refLocked ? "disabled" : ""}>${icon("refresh")} 更换</button>
+                    <button class="btn btn-small btn-text" type="button" data-reference-action="remove" ${refLocked ? "disabled" : ""}>${icon("x")} 移除</button>
+                  </div>
+                </div>
+              </div>
+              <p class="count-hint">${icon("info")} 只参考它的色调、白平衡、光影、肤感、妆面与成片氛围；人物身份、五官、发型、服装、姿态与背景仍以原片为准，不会照搬参考图里的人。</p>`
+            : `<button class="reference-empty" id="addReferenceBtn" type="button" ${refLocked ? "disabled" : ""}>
+                <span class="reference-empty-icon">${icon("imagePlus")}</span>
+                <span class="reference-empty-copy">
+                  <strong>${p ? "添加参考图" : "导入原片后可添加参考图"}</strong>
+                  <small>${p ? "选一张喜欢的成片或色调图，让模型参考它的风格与质感" : "参考图仅作风格参考，不会改动原片"}</small>
+                </span>
+                <span class="reference-empty-plus">${icon("plus")}</span>
+              </button>`
+        }
+        ${ref && state.syncAll && state.photos.length > 1 ? `<p class="count-hint reference-sync-hint">${icon("layers")} 「同步全部」已开启：更换或移除参考图会同步到队列中的 ${state.photos.length} 张照片。</p>` : ""}
+      </section>
+
       <section class="inspector-section">
         <div class="field-label"><span>补充要求 <em>可选 · 仅本次画面对模型说</em></span><span class="hint" id="promptCount">${promptLen}/${MAX_PROMPT}</span></div>
         <textarea id="customPrompt" class="prompt-area" maxlength="${MAX_PROMPT}" rows="3" spellcheck="false" placeholder="例如：把脸从暗处提亮，保留眼型和握杖的手；压暗身后的灯牌，不要新增道具…" ${locked ? "disabled" : ""}>${esc(opt.customPrompt || "")}</textarea>
@@ -1739,21 +1829,42 @@
       });
     });
 
-    $("#syncAllToggle", inspector)?.addEventListener("change", (event) => {
+    $("#syncAllToggle", inspector)?.addEventListener("change", async (event) => {
       if (isLocked()) {
         event.target.checked = state.syncAll;
         return;
       }
       state.syncAll = !!event.target.checked;
       storageSet("cosrelight.syncAll", state.syncAll ? "1" : "0");
-      if (state.syncAll && state.activeId) {
-        const opt = pickOptions(getActivePhoto());
+      const active = state.activeId ? getActivePhoto() : null;
+      if (state.syncAll && active) {
+        const opt = pickOptions(active);
         for (const photo of state.photos) {
-          if (photo.id !== state.activeId) Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus, highpVariant: opt.highpVariant, zoomSubject: opt.zoomSubject, outputCount: opt.outputCount });
+          if (photo.id !== active.id) {
+            Object.assign(photo, { presetId: opt.presetId, customPrompt: opt.customPrompt, aspect: opt.aspect, cropFocus: opt.cropFocus, highpVariant: opt.highpVariant, zoomSubject: opt.zoomSubject, outputCount: opt.outputCount });
+            copyReferenceFields(photo, active);
+          }
         }
         touchOptionSave(state.photos.map((p) => p.id), 160);
+        try {
+          const updated = await invoke("copy_reference", { ids: state.photos.map((p) => p.id), fromId: active.id });
+          mergeReferenceUpdates(updated);
+        } catch (error) {
+          toast(normalizeError(error), "warning", "参考图同步失败");
+        }
       }
       renderInspector();
+    });
+
+    $$("[data-reference-action]", inspector).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (isLocked()) return;
+        if (btn.dataset.referenceAction === "remove") removeReferenceImage();
+        else chooseReferenceImage();
+      });
+    });
+    $("#addReferenceBtn", inspector)?.addEventListener("click", () => {
+      if (!isLocked()) chooseReferenceImage();
     });
 
     $("#zoomSubjectToggle", inspector)?.addEventListener("change", (event) => {
@@ -1824,6 +1935,56 @@
     if (!state.photos.length) renderViewer();
   }
 
+  async function chooseReferenceImage() {
+    if (state.batch.running || state.importBusy || state.referenceBusy) return;
+    const active = getActivePhoto();
+    if (!active) return;
+    state.referenceBusy = true;
+    try {
+      let path = null;
+      try {
+        path = await invoke("pick_reference_image");
+      } catch (error) {
+        toast(normalizeError(error), "error", "无法选择参考图");
+        return;
+      }
+      if (!path) return;
+      const ids = optionTargetIds();
+      if (!ids.length) return;
+      const updated = await invoke("set_photo_reference", { ids, sourcePath: path });
+      mergeReferenceUpdates(updated);
+      renderTopbar();
+      refreshStudio();
+      const name = (updated[0] && updated[0].referenceName) || "参考图";
+      const scope = ids.length > 1 ? `已同步到 ${ids.length} 张照片` : "已应用到当前照片";
+      toast(`参考图「${name}」已附加，${scope}；开始精修时会与原片一起发送给模型。`, "success", "参考图已就绪");
+    } catch (error) {
+      toast(normalizeError(error), "error", "参考图添加失败");
+    } finally {
+      state.referenceBusy = false;
+    }
+  }
+
+  async function removeReferenceImage() {
+    if (state.batch.running || state.importBusy || state.referenceBusy) return;
+    const active = getActivePhoto();
+    if (!active || !active.referencePath) return;
+    state.referenceBusy = true;
+    try {
+      const ids = optionTargetIds();
+      const updated = await invoke("clear_photo_reference", { ids });
+      mergeReferenceUpdates(updated);
+      renderTopbar();
+      refreshStudio();
+      const scope = ids.length > 1 ? `已从 ${ids.length} 张照片移除` : "已从当前照片移除";
+      toast(`参考图${scope}，之后的精修只使用原片。`, "info", "参考图已移除");
+    } catch (error) {
+      toast(normalizeError(error), "error", "移除参考图失败");
+    } finally {
+      state.referenceBusy = false;
+    }
+  }
+
   async function handleImport() {
     if (state.batch.running) {
       toast("批量精修进行中，请先等待完成或停止。", "warning");
@@ -1865,6 +2026,7 @@
         photo.highpVariant = inherit.highpVariant === "unlimited" ? "unlimited" : "cg";
         photo.zoomSubject = !!inherit.zoomSubject;
         photo.outputCount = clampOutputCount(inherit.outputCount);
+        copyReferenceFields(photo, previousActive);
         photo.candidates = Array.isArray(photo.candidates) ? photo.candidates : [];
         photo.selectedCandidate = 0;
         photo.status = photo.status || "pending";
@@ -1872,6 +2034,17 @@
       }
       state.photos.push(...imported);
       touchOptionSave(imported.map((p) => p.id), 180);
+      if (previousActive && previousActive.id) {
+        try {
+          const updatedRefs = await invoke("copy_reference", {
+            ids: imported.map((p) => p.id),
+            fromId: previousActive.id,
+          });
+          mergeReferenceUpdates(updatedRefs);
+        } catch (error) {
+          console.warn("CosRelight: reference inherit failed", error);
+        }
+      }
 
       const first = imported[0];
       state.activeId = first.id;
@@ -2170,11 +2343,425 @@
       const used = lastUpdated && lastUpdated.durationMs ? `用时 ${formatDuration(lastUpdated.durationMs)}，` : "";
       const candCount = lastUpdated && Array.isArray(lastUpdated.candidates) ? lastUpdated.candidates.length : 1;
       const zoomNote = lastUpdated && lastUpdated.zoomSubject ? "已拉近人物；" : "";
+      const refNote = lastUpdated && lastUpdated.referencePath ? "已按参考图风格送修；" : "";
       if (candCount > 1) {
-        toast(`${used}${zoomNote}已生成 ${candCount} 张候选成片，默认选中候选 1，可在画面下方点选切换。`, "success", "精修完成");
+        toast(`${used}${zoomNote}${refNote}已生成 ${candCount} 张候选成片，默认选中候选 1，可在画面下方点选切换。`, "success", "精修完成");
       } else {
-        toast(`${used}${zoomNote}成片已保存至成片目录，可在画面中拖动中线对比。`, "success", "精修完成");
+        toast(`${used}${zoomNote}${refNote}成片已保存至成片目录，可在画面中拖动中线对比。`, "success", "精修完成");
       }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* GitHub update checker & one-click self-update                       */
+  /* ------------------------------------------------------------------ */
+
+  function updateSizeLabel(bytes) {
+    const n = Number(bytes) || 0;
+    if (!n) return "";
+    if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(n / 1024))} KB`;
+  }
+
+  function formatReleaseDate(raw) {
+    const text = String(raw || "");
+    return text.length >= 10 ? text.slice(0, 10) : text;
+  }
+
+  function updateTopbarButton() {
+    const btn = $("#updateBtn");
+    if (!btn) return;
+    const info = state.update.info;
+    const checking = state.update.checking;
+    const hasNew = !!(info && info.hasUpdate && !state.update.installedResult);
+    btn.classList.toggle("has-update", hasNew);
+    btn.classList.toggle("checking", checking);
+    btn.innerHTML = `${icon(hasNew ? "download" : "refresh", checking ? "spin" : "")}<span>${checking ? "检查中…" : hasNew ? `新版本 v${esc(info.latestVersion)}` : "检查更新"}</span><i class="update-dot"></i>`;
+    btn.title = checking
+      ? "正在检查 GitHub 更新…"
+      : hasNew
+        ? `发现新版本 v${info.latestVersion}，点击立即更新`
+        : state.update.error
+          ? `检查更新失败：${state.update.error}（点击重试）`
+          : "检查 GitHub 更新";
+    btn.disabled = state.update.installing;
+  }
+
+  function handleUpdateProgress(payload) {
+    if (!payload || typeof payload !== "object") return;
+    if (payload.stage === "error") {
+      state.update.installing = false;
+      state.update.error = payload.message || "更新失败";
+    }
+    state.update.progress = payload;
+    if (modalKind === "update") renderUpdateModal();
+  }
+
+  function setupUpdateListener() {
+    const events = window.__TAURI__ && window.__TAURI__.event;
+    if (events && typeof events.listen === "function") {
+      events.listen("cosrelight-update", (event) => handleUpdateProgress(event && event.payload)).catch(() => {});
+    } else if (window.__cosrelightMock) {
+      window.__cosrelightMock.onUpdate = (payload) => handleUpdateProgress(payload);
+    }
+  }
+
+  async function checkForUpdates(manual = false) {
+    if (state.update.checking || state.update.installing) return;
+    state.update.checking = true;
+    state.update.error = null;
+    updateTopbarButton();
+    try {
+      const info = await invoke("check_github_update");
+      state.update.info = info || null;
+      state.update.checked = true;
+      if (info && info.hasUpdate) {
+        state.update.installedResult = null;
+        if (manual && modalKind === "settings") {
+          const row = $("#settingsUpdateState");
+          if (row) row.textContent = `发现新版本 v${info.latestVersion}，保存或关闭设置后点击顶部「新版本」即可一键更新。`;
+          toast(`发现新版本 v${info.latestVersion}，保存或关闭设置后点击顶部「新版本」即可一键更新。`, "success", "发现新版本");
+        } else if (manual) {
+          openUpdateModal();
+        } else {
+          toast(`发现新版本 v${info.latestVersion}，点击顶部「新版本」即可一键下载并更新。`, "success", "发现新版本");
+        }
+      } else if (manual) {
+        if (modalKind === "update") closeModal();
+        if (modalKind === "settings") {
+          const row = $("#settingsUpdateState");
+          if (row) row.textContent = `当前已是最新版本 v${state.version}。`;
+        }
+        toast(`当前已是最新版本 v${state.version}。`, "info", "已是最新");
+      }
+    } catch (error) {
+      state.update.error = normalizeError(error);
+      state.update.checked = true;
+      if (manual) {
+        if (modalKind === "settings") {
+          const row = $("#settingsUpdateState");
+          if (row) row.textContent = `检查更新失败：${state.update.error}`;
+        }
+        toast(state.update.error, "warning", "检查更新失败");
+      }
+    } finally {
+      state.update.checking = false;
+      updateTopbarButton();
+      if (modalKind === "update") renderUpdateModal();
+    }
+  }
+
+  function openUpdateModal() {
+    const info = state.update.info;
+    if (!info || !info.hasUpdate) {
+      void checkForUpdates(true);
+      return;
+    }
+    if (modalKind && modalKind !== "update") closeModal();
+    if (modalKind === "update") {
+      renderUpdateModal();
+      return;
+    }
+    modalKind = "update";
+    pushModalHistory();
+    renderUpdateModal();
+  }
+
+  function renderUpdateModal() {
+    const root = $("#modalRoot");
+    const info = state.update.info;
+    if (!root || !info) return;
+    const progress = state.update.progress;
+    const installing = state.update.installing;
+    const result = state.update.installedResult;
+    const error = state.update.error;
+    const percent = clamp(Number(progress && progress.percent) || 0, 0, 100);
+    const notes = truncate(String(info.releaseNotes || "").trim(), 1600);
+    const isAndroidPlatform = isAndroid() || info.platform === "android";
+    const hasAsset = !!info.assetName;
+    const canAuto = !!info.canAutoInstall && hasAsset;
+    const installLabel = installing
+      ? "正在更新…"
+      : result && result.status === "installer_opened"
+        ? "重新打开安装器"
+        : canAuto
+          ? "立即下载并更新"
+          : "前往发布页下载";
+    const hint = isAndroidPlatform
+      ? "将下载 GitHub Release 官方 APK 并打开系统安装器。首次安装可能需要允许 CosRelight「安装未知应用」；请覆盖安装、不要卸载旧版，以保留设置、队列与作品库。"
+      : "将下载 GitHub Release 官方安装包，校验 SHA-256 后静默安装并自动重启；设置、队列与 API 凭据都会保留。";
+    const progressHtml = progress
+      ? `<div class="update-progress ${progress.stage === "error" ? "error" : ""}">
+          <div class="update-progress-head"><span>${esc(progress.message || "正在准备更新…")}</span>${percent > 0 ? `<b>${Math.round(percent)}%</b>` : ""}</div>
+          <div class="update-progress-track"><i style="width:${percent}%"></i></div>
+        </div>`
+      : "";
+
+    root.innerHTML = `<div class="modal-backdrop" id="updateBackdrop">
+      <div class="modal small update-modal" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">GITHUB RELEASE · AUTO UPDATE</span>
+            <h2 id="updateTitle">发现新版本 <em>v${esc(info.latestVersion)}</em></h2>
+            <p>当前版本 v${esc(info.currentVersion)}${info.publishedAt ? ` · 发布于 ${esc(formatReleaseDate(info.publishedAt))}` : ""}</p>
+          </div>
+          <button class="modal-close" id="updateCloseBtn" type="button" title="关闭" ${installing ? "disabled" : ""}>${icon("x")}</button>
+        </div>
+        <div class="modal-body update-body">
+          <div class="update-hero">
+            <span class="update-hero-icon">${icon("download")}</span>
+            <div class="update-hero-copy">
+              <strong>${esc(info.releaseName || `CosRelight 漫修 v${info.latestVersion}`)}</strong>
+              <small>${isAndroidPlatform ? "Android ARM64 APK · 覆盖安装保留数据" : "Windows x64 安装包 · 校验后静默安装并重启"}</small>
+            </div>
+          </div>
+          <div class="update-meta-row">
+            ${hasAsset ? `<span class="update-chip">${icon("fileText")} ${esc(info.assetName)}</span>` : `<span class="update-chip">${icon("alert")} 未找到当前平台安装包</span>`}
+            ${info.assetSize ? `<span class="update-chip">${esc(updateSizeLabel(info.assetSize))}</span>` : ""}
+            ${info.sha256 ? `<span class="update-chip ok" title="SHA-256: ${esc(info.sha256)}">${icon("shield")} SHA-256 已公布</span>` : ""}
+          </div>
+          ${notes ? `<div class="update-notes-wrap"><span class="update-notes-title">更新内容</span><div class="update-notes">${esc(notes)}</div></div>` : ""}
+          ${progressHtml}
+          ${error ? `<p class="update-error">${icon("alert")} ${esc(error)}</p>` : ""}
+          ${result && result.message ? `<p class="update-result">${icon("check")} ${esc(result.message)}</p>` : ""}
+          <p class="update-hint">${icon("shield")} ${esc(hint)}</p>
+          <div class="update-links">
+            <button class="link-btn" id="updatePageBtn" type="button">${icon("external")} 在浏览器打开发布页</button>
+            <button class="link-btn" id="updateRecheckBtn" type="button" ${installing ? "disabled" : ""}>${icon("refresh")} 重新检查</button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" id="updateLaterBtn" type="button" ${installing ? "disabled" : ""}>${result && result.status === "installer_opened" ? "关闭" : "稍后"}</button>
+          <button class="btn btn-primary" id="updateInstallBtn" type="button" ${installing ? "disabled" : ""}>${icon(installing ? "refresh" : canAuto ? "download" : "external", installing ? "spin" : "")} ${esc(installLabel)}</button>
+        </div>
+      </div>
+    </div>`;
+
+    const close = () => {
+      if (installing) return;
+      if (modalKind === "update") closeModal();
+    };
+    $("#updateCloseBtn", root)?.addEventListener("click", close);
+    $("#updateLaterBtn", root)?.addEventListener("click", close);
+    $("#updateBackdrop", root)?.addEventListener("click", (event) => {
+      if (event.target === $("#updateBackdrop", root)) close();
+    });
+    $("#updatePageBtn", root)?.addEventListener("click", openUpdatePage);
+    $("#updateRecheckBtn", root)?.addEventListener("click", () => checkForUpdates(true));
+    $("#updateInstallBtn", root)?.addEventListener("click", () => {
+      if (canAuto) installUpdate();
+      else openUpdatePage();
+    });
+  }
+
+  async function openUpdatePage() {
+    const info = state.update.info;
+    try {
+      await invoke("open_update_page", { version: (info && info.latestVersion) || "" });
+    } catch (error) {
+      toast(normalizeError(error), "error", "无法打开发布页");
+    }
+  }
+
+  async function installUpdate() {
+    const info = state.update.info;
+    if (!info || !info.hasUpdate || !info.canAutoInstall || state.update.installing) return;
+    state.update.installing = true;
+    state.update.error = null;
+    state.update.installedResult = null;
+    state.update.progress = { stage: "starting", percent: 1, message: "正在连接 GitHub 获取更新包…" };
+    renderUpdateModal();
+    updateTopbarButton();
+    try {
+      const result = await invoke("download_and_install_update", { version: info.latestVersion });
+      state.update.installing = false;
+      state.update.installedResult = result || null;
+      state.update.progress = {
+        stage: result && result.status === "restarting" ? "restarting" : "installer_opened",
+        percent: 100,
+        message: (result && result.message) || "更新已准备完成。",
+      };
+      if (modalKind === "update") renderUpdateModal();
+      updateTopbarButton();
+      if (result && result.status === "restarting") {
+        toast(result.message || "正在退出并自动安装更新，完成后会自动重新启动。", "success", "即将自动更新");
+      } else {
+        toast((result && result.message) || "已打开系统安装器，请按提示完成安装。", "success", "更新包已就绪");
+      }
+    } catch (error) {
+      state.update.installing = false;
+      state.update.error = normalizeError(error);
+      state.update.progress = { stage: "error", percent: 0, message: state.update.error };
+      if (modalKind === "update") renderUpdateModal();
+      updateTopbarButton();
+      toast(state.update.error, "error", "更新失败");
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Config QR: desktop generate / Android scan & import                 */
+  /* ------------------------------------------------------------------ */
+
+  function openConfigQrModal() {
+    if (state.configQrBusy) return;
+    if (modalKind) closeModal();
+    modalKind = "configqr";
+    pushModalHistory();
+    loadConfigQr();
+  }
+
+  function loadConfigQr() {
+    state.configQr = null;
+    state.configQrError = null;
+    state.configQrLoading = true;
+    renderConfigQrModal();
+    state.configQrBusy = true;
+    invoke("generate_config_qr")
+      .then((result) => {
+        if (modalKind !== "configqr") return;
+        state.configQr = result || null;
+        state.configQrLoading = false;
+        renderConfigQrModal();
+      })
+      .catch((error) => {
+        if (modalKind !== "configqr") return;
+        state.configQrError = normalizeError(error);
+        state.configQrLoading = false;
+        renderConfigQrModal();
+        toast(state.configQrError, "error", "生成二维码失败");
+      })
+      .finally(() => {
+        state.configQrBusy = false;
+      });
+  }
+
+  function renderConfigQrModal() {
+    const root = $("#modalRoot");
+    if (!root || modalKind !== "configqr") return;
+    const qr = state.configQr;
+    const loading = state.configQrLoading;
+    const error = state.configQrError;
+    let body = "";
+    if (loading) {
+      body = `<div class="qr-loading"><div class="spinner"></div><span>正在生成包含当前配置的二维码…</span></div>`;
+    } else if (error) {
+      body = `<div class="qr-error">${icon("alert")}<p>${esc(error)}</p></div>`;
+    } else if (qr && qr.dataUrl) {
+      body = `<div class="qr-wrap">
+          <div class="qr-paper"><img class="qr-image" src="${qr.dataUrl}" alt="CosRelight 配置二维码" draggable="false" /></div>
+          <div class="qr-meta">
+            <span class="update-chip">${icon("qr")} ${esc(qr.summary || "配置二维码")}</span>
+            <span class="update-chip">${Number(qr.payloadBytes) || 0} 字节</span>
+          </div>
+        </div>
+        <div class="qr-warning">${icon("alert")}<div><strong>二维码包含 API Key 明文，请谨慎处理</strong><p>仅在自己信任的手机上扫描；不要截图、投屏、发到群里或公开分享。只包含连接与导出偏好（平台、地址、模型、协议、两个平台已保存的 Key、画质与超时），不包含照片、队列或成片目录。扫描导入后请关闭本窗口。</p></div></div>
+        <p class="qr-hint">${icon("info")} 在 Android 手机打开 CosRelight → 设置 → 手机扫码导入配置 → 扫描二维码。手机端不会用二维码里的空密钥覆盖已有密钥。</p>`;
+    }
+    root.innerHTML = `<div class="modal-backdrop" id="qrBackdrop">
+      <div class="modal small qr-modal" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">CONFIG TRANSFER · QR</span>
+            <h2 id="qrTitle">手机扫码导入配置</h2>
+            <p>手动生成 · 仅在两台设备间近距离传递连接设置与 API Key</p>
+          </div>
+          <button class="modal-close" id="qrCloseBtn" type="button" title="关闭">${icon("x")}</button>
+        </div>
+        <div class="modal-body qr-body">${body}</div>
+        <div class="modal-foot">
+          <button class="link-btn" id="qrRetryBtn" type="button" ${loading ? "disabled" : ""}>${icon("refresh")} 重新生成</button>
+          <button class="btn btn-primary" id="qrDoneBtn" type="button">${icon("check")} 关闭</button>
+        </div>
+      </div>
+    </div>`;
+    const close = () => {
+      if (modalKind === "configqr") closeModal();
+    };
+    $("#qrCloseBtn", root)?.addEventListener("click", close);
+    $("#qrDoneBtn", root)?.addEventListener("click", close);
+    $("#qrBackdrop", root)?.addEventListener("click", (event) => {
+      if (event.target === $("#qrBackdrop", root)) close();
+    });
+    $("#qrRetryBtn", root)?.addEventListener("click", () => {
+      if (!state.configQrBusy) loadConfigQr();
+    });
+  }
+
+  async function scanConfigQr() {
+    if (state.configQrBusy) return;
+    if (!isAndroid()) {
+      toast("扫码导入配置仅在 Android 手机 App 中可用；桌面端请在设置中生成二维码。", "info");
+      return;
+    }
+    state.configQrBusy = true;
+    try {
+      let permission = "";
+      try {
+        const checked = await invoke("plugin:barcode-scanner|check_permissions");
+        permission = (checked && checked.camera) || "";
+      } catch (error) {
+        console.warn("CosRelight: barcode permission check failed", error);
+      }
+      if (permission !== "granted") {
+        try {
+          const requested = await invoke("plugin:barcode-scanner|request_permissions", { permissions: ["camera"] });
+          permission = (requested && requested.camera) || "";
+        } catch (error) {
+          toast(normalizeError(error), "error", "无法请求相机权限");
+          return;
+        }
+      }
+      if (permission !== "granted") {
+        toast("需要相机权限才能扫描配置二维码。请到系统设置中允许 CosRelight 使用相机后重试。", "warning", "未获得相机权限");
+        return;
+      }
+      const wasSettings = modalKind === "settings";
+      if (modalKind) closeModal();
+      toast("请将桌面端设置里的配置二维码对准摄像头。", "info", "正在打开相机扫码…");
+      const reopenTransfer = () => {
+        if (wasSettings && !modalKind) openSettings("transfer");
+      };
+      let scanned = null;
+      try {
+        scanned = await invoke("plugin:barcode-scanner|scan", { windowed: false, formats: ["QR_CODE"], cameraDirection: "back" });
+      } catch (error) {
+        const message = normalizeError(error);
+        if (/cancel/i.test(message)) {
+          toast("已取消扫码。", "info");
+        } else if (/permission|相机/i.test(message)) {
+          toast("无法使用相机：请在系统设置中允许 CosRelight 使用相机后重试。", "warning", "扫码失败");
+        } else {
+          toast(`扫码失败：${message}`, "error", "扫码失败");
+        }
+        reopenTransfer();
+        return;
+      }
+      const content = scanned && scanned.content ? String(scanned.content) : "";
+      if (!content) {
+        toast("没有读到二维码内容，请靠近二维码后重试。", "warning", "扫码失败");
+        reopenTransfer();
+        return;
+      }
+      let updated = null;
+      try {
+        updated = await invoke("import_config_from_qr", { payload: content });
+      } catch (error) {
+        toast(normalizeError(error), "error", "导入配置失败");
+        reopenTransfer();
+        return;
+      }
+      state.settings = updated;
+      state.fetchedModels = [];
+      renderAll();
+      const configured = [];
+      if (updated.hasApiKeyNewapi) configured.push("New API");
+      if (updated.hasApiKeyBailian) configured.push("百炼");
+      toast(`配置已导入：当前平台 ${providerFullName(activeProvider(updated))}${configured.length ? `，已保存 ${configured.join(" / ")} 的 API Key` : ""}。请点「测试连接」确认可用。`, "success", "配置已导入");
+      openSettings("connection");
+    } catch (error) {
+      toast(normalizeError(error), "error", "导入配置失败");
+    } finally {
+      state.configQrBusy = false;
     }
   }
 
@@ -2398,7 +2985,7 @@
           </section>
 
           <section class="settings-section" id="settings-advanced">
-            <div class="ss-head"><span class="ss-num">03</span><h3>高级与隐私</h3><p>网络较慢或使用重模型时，调高超时；多候选成片与拉近人物在「成片设置」里选择。</p></div>
+            <div class="ss-head"><span class="ss-num">03</span><h3>高级与隐私</h3><p>网络较慢或使用重模型时，调高超时；多候选成片、拉近人物与参考图在「成片设置 / 参考图」里选择。</p></div>
             <div class="form-grid">
               <div class="field">
                 <label for="setTimeout">单张请求超时（秒） <small>30 – 900</small></label>
@@ -2406,9 +2993,38 @@
               </div>
               <div class="field">
                 <span class="field-label-static">本地数据</span>
-                <div class="data-note">${icon("shield")}<span>队列、提示词与工作副本只保存在本机应用数据目录；照片仅发送到你配置的平台服务（New API 或阿里云百炼）。</span></div>
+                <div class="data-note">${icon("shield")}<span>队列、提示词、参考图与工作副本只保存在本机应用数据目录；照片仅发送到你配置的平台服务（New API 或阿里云百炼）。</span></div>
               </div>
             </div>
+            <div class="settings-update-row">
+              <div class="settings-update-copy">
+                <strong>CosRelight 漫修 <em>v${esc(state.version)}</em></strong>
+                <small id="settingsUpdateState">${state.update.info && state.update.info.hasUpdate ? `发现新版本 v${esc(state.update.info.latestVersion)}，点击顶部「新版本」即可一键更新。` : state.update.checked ? "已是最新版本；也可随时从 GitHub Release 重新检查。" : "从 GitHub Release 检查新版本并一键下载安装。"}</small>
+              </div>
+              <button class="btn btn-small btn-soft" id="settingsCheckUpdateBtn" type="button" ${state.update.checking || state.update.installing ? "disabled" : ""}>${icon("refresh")} 检查更新</button>
+            </div>
+          </section>
+
+          <section class="settings-section" id="settings-transfer">
+            <div class="ss-head"><span class="ss-num">04</span><h3>手机扫码导入配置</h3><p>${isAndroid() ? "扫描桌面端手动生成的配置二维码，一次导入连接、模型、密钥与导出偏好。" : "手动生成配置二维码，用 Android 手机 App 扫码导入；不需要手动抄写地址与 Key。"}</p></div>
+            ${
+              isAndroid()
+                ? `<div class="settings-update-row">
+                    <div class="settings-update-copy">
+                      <strong>${icon("qr")} 扫描桌面端二维码</strong>
+                      <small>桌面端打开「设置 → 手机扫码导入配置 → 生成配置二维码」。首次扫码会请求相机权限；只导入连接与导出偏好，不会改动手机里的照片、队列与成片目录。</small>
+                    </div>
+                    <button class="btn btn-small btn-soft" id="scanConfigQrBtn" type="button">${icon("qr")} 扫描二维码导入</button>
+                  </div>`
+                : `<div class="settings-update-row">
+                    <div class="settings-update-copy">
+                      <strong>${icon("qr")} 生成配置二维码</strong>
+                      <small>二维码包含当前已保存的平台、地址、模型、协议、导出偏好与两个平台的 API Key 明文；仅在需要时手动生成，用完立即关闭。</small>
+                    </div>
+                    <button class="btn btn-small btn-soft" id="showConfigQrBtn" type="button">${icon("qr")} 生成配置二维码</button>
+                  </div>
+                  <div class="qr-warning compact">${icon("alert")}<div><strong>请勿截图或分享二维码</strong><p>拿到二维码的人可以使用你的 API Key 产生费用。只在自己信任的手机上扫描；不要投屏、发到群里或保存到相册。</p></div></div>`
+            }
           </section>
         </div>
         <div class="modal-foot">
@@ -2688,6 +3304,18 @@
 
     $("#fetchModelsBtn", root)?.addEventListener("click", handleFetchModels);
     $("#testConnBtn", root)?.addEventListener("click", handleTestConnection);
+    $("#settingsCheckUpdateBtn", root)?.addEventListener("click", () => {
+      const btn = $("#settingsCheckUpdateBtn", root);
+      if (btn) btn.disabled = true;
+      void checkForUpdates(true).finally(() => {
+        const current = $("#settingsCheckUpdateBtn", root);
+        if (current) current.disabled = state.update.checking || state.update.installing;
+      });
+    });
+    $("#showConfigQrBtn", root)?.addEventListener("click", openConfigQrModal);
+    $("#scanConfigQrBtn", root)?.addEventListener("click", () => {
+      void scanConfigQr();
+    });
 
     $("#pickOutputDirBtn", root)?.addEventListener("click", async () => {
       try {
@@ -2943,7 +3571,7 @@
           </div>
           <div class="gallery-info">
             <strong title="${esc(p.name)}">${esc(p.name)}</strong>
-            <span>${esc(p.editedAt || p.createdAt || "")}${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}${p.modelUsed ? ` · ${esc(p.modelUsed)}` : ""}${p.versions && p.versions.length > 1 ? ` · 第 ${p.versions.length} 版` : ""}</span>
+            <span>${esc(p.editedAt || p.createdAt || "")}${p.outputWidth ? ` · ${p.outputWidth}×${p.outputHeight}` : ""}${p.modelUsed ? ` · ${esc(p.modelUsed)}` : ""}${p.referencePath ? " · 参考图" : ""}${p.versions && p.versions.length > 1 ? ` · 第 ${p.versions.length} 版` : ""}</span>
           </div>
           <div class="gallery-foot">
             <button class="link-btn" type="button" data-open-photo="${p.id}">${icon("compare")} 回到修图台对比</button>
@@ -3042,7 +3670,7 @@
         <div>
           <span class="eyebrow">FIELD GUIDE · 使用指南</span>
           <h1>像修图师一样审片，<br /><em>像流水线一样交付。</em></h1>
-          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了修图工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；可开启「拉近人物 · 放大主体」并一次生成多张候选成片；右上角「日志」实时展示与大模型的每一步交互。Rust 后端负责相机 RAW 显影、原片方向、裁切、上传、导出与历史记录，支持 Windows 与 Android ARM64。</p>
+          <p>CosRelight 把 natural-shaping 的「先定目标与保护点，再精修，再对照验收」做成了修图工作流：方案卡替你先想清楚要改什么、守住什么；高P 提供「CG 电影感」与「无底线美颜」两种方向；可开启「拉近人物 · 放大主体」并一次生成多张候选成片；还能附加一张风格参考图，只参考其色调、光影与成片质感，不换人不换装；右上角「日志」实时展示与大模型的每一步交互。应用会自动检查 GitHub Release 并可一键下载安装更新；桌面端「设置 → 手机扫码导入配置」可手动生成配置二维码，Android 手机 App 扫码即可导入平台、地址、模型、协议与 API Key。Rust 后端负责相机 RAW 显影、原片方向、裁切、上传、导出与历史记录，支持 Windows 与 Android ARM64。</p>
         </div>
         <div class="guide-stats">
           <div class="guide-stat"><strong>4</strong><span>套精修方案</span></div>
@@ -3053,8 +3681,8 @@
 
       <section class="guide-steps">
         <div class="guide-step"><span class="n">STEP 01</span><h3>导入与审片</h3><p>多选或拖入 JPG / PNG / WebP / TIFF 或相机 RAW（CR2 / CR3 / NEF / ARW / RAF / ORF / RW2 / DNG 等）。RAW 会先在本地显影为 sRGB 预览，再统一按方向摆正、生成缩略图与工作副本。点选缩略图，逐张确认识别特征与画面问题。</p></div>
-        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定构图与张数</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。在「成片设置」点击「拉近人物 · 放大主体」可先裁近人物再送修；输出张数可选 1–6 张，默认 2 张候选。「同步全部」可把同一套选项铺到整条队列。</p></div>
-        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 或阿里云百炼调用外部图像模型：New API 支持 Images 与 Chat 双协议自动回退；百炼使用千问图像多模态生成接口，一次可返回多张候选。右上角「日志」实时显示提示词、候选、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
+        <div class="guide-step"><span class="n">STEP 02</span><h3>选方案，定构图与张数</h3><p>四套方案自带目标、保护点与避免项；高P 可切换 CG 电影感 / 无底线美颜。在「成片设置」点击「拉近人物 · 放大主体」可先裁近人物再送修；输出张数可选 1–6 张，默认 2 张候选。在「参考图」区可添加一张风格参考图（支持 JPG / PNG / WebP / TIFF / RAW），只参考它的色调、光影、妆感与成片质感，人物身份、服装、姿态与背景仍以原片为准。「同步全部」可把同一套选项与参考图铺到整条队列。</p></div>
+        <div class="guide-step"><span class="n">STEP 03</span><h3>AI 精修 + 实时日志</h3><p>通过 New API 或阿里云百炼调用外部图像模型：New API 支持 Images 与 Chat 双协议自动回退；百炼使用千问图像多模态生成接口，一次可返回多张候选。附加参考图时会以图 1（原片）+ 图 2（风格参考）两张图一起发送，并在提示词中明确要求只迁移风格、不照搬参考图人物。右上角「日志」实时显示提示词、参考图、候选、请求、重试、回退、响应耗时与保存结果；可随时停止。</p></div>
         <div class="guide-step"><span class="n">STEP 04</span><h3>点选候选，对照交付</h3><p>默认生成 2 张候选成片，在画面下方的候选条点选最满意的一张，再拖动中线对比同裁剪的原图与成片；重点看眼型、嘴角、手指与道具连接。选中的候选会同步到作品库与成片路径，并保留版本记录。</p></div>
       </section>
 
@@ -3079,9 +3707,9 @@
             <li><span class="li-num">3</span><span>New API 点「拉取令牌下的模型」选择模型，协议保持「自动推荐」；百炼点「加载百炼图像模型」或直接从 qwen-image-3.0-pro / qwen-image-2.0-pro 等快捷项选择。点「保存设置」、按回车或直接关闭设置窗口都会自动保存。已保存的 API Key 不会回显，留空表示保持不变。</span></li>
           </ol>
           <div class="guide-protocol">
-            <div class="protocol-line"><b>百炼 · 多模态生成</b><span><span class="guide-code">POST /api/v1/services/aigc/multimodal-generation/generation</span>：data URL 上传 JPG（≤10 MB），提示词为精简中文版，<span class="guide-code">parameters.n</span> 一次请求最多 6 张候选；返回的临时图片 URL 会立即下载保存。</span></div>
-            <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回；多候选时逐张候选请求。</span></div>
-            <div class="protocol-line"><b>Chat 兼容</b><span><span class="guide-code">POST /v1/chat/completions</span>：图片以 data URL 放进 messages；解析 <span class="guide-code">message.images</span>、content 数组与 Markdown 图片。</span></div>
+            <div class="protocol-line"><b>百炼 · 多模态生成</b><span><span class="guide-code">POST /api/v1/services/aigc/multimodal-generation/generation</span>：data URL 上传 JPG（≤10 MB），有参考图时在 content 中依次放入图 1 原片、图 2 参考图与中文提示词；提示词为精简中文版，<span class="guide-code">parameters.n</span> 一次请求最多 6 张候选；返回的临时图片 URL 会立即下载保存。</span></div>
+            <div class="protocol-line"><b>Images API</b><span><span class="guide-code">POST /v1/images/edits</span>：multipart 上传 JPG、提示词与尺寸；带参考图时以 <span class="guide-code">image[]</span> 同时上传原片与参考图（网关不支持时自动尝试 <span class="guide-code">image + image[]</span>，再不行回退 Chat）；兼容 <span class="guide-code">data[0].b64_json</span> 与 <span class="guide-code">data[0].url</span> 返回；多候选时逐张候选请求。</span></div>
+            <div class="protocol-line"><b>Chat 兼容</b><span><span class="guide-code">POST /v1/chat/completions</span>：图片以 data URL 放进 messages；有参考图时发送两个 <span class="guide-code">image_url</span>（原片在前、参考图在后）；解析 <span class="guide-code">message.images</span>、content 数组与 Markdown 图片。</span></div>
             <div class="protocol-line"><b>自动回退</b><span>只在 404 / 405 / 400 / 422 等端点或协议不匹配时切换另一协议；401 / 403 / 429 / 5xx 不会重复发起可能计费的请求。</span></div>
           </div>
         </div>
@@ -3098,7 +3726,8 @@
           <h2>隐私、日志与边界</h2>
           <p>队列、提示词、工作副本、预览与模型交互日志保存在本机应用数据目录；Windows 版把 API Key 存入 Windows 凭据管理器，Android 版保存在应用私有配置（每个平台各存一份 Key）。主界面只显示「New API / 百炼 已配置 / 未配置」，不展示你的服务地址；日志和错误提示中的 URL 与密钥会自动隐藏。</p>
           <p>右上角「日志」实时显示每次测试连接与精修的提示词摘要、候选进度、请求端点路径、协议、重试、回退、响应耗时与保存结果，可按「当前照片」筛选、复制或清空，并写入本机 <span class="guide-code">interaction.log.jsonl</span>。</p>
-          <p>只有开始精修时，照片才会发送到你在设置中配置的平台服务（New API 网关或阿里云百炼），上传前已按设置压缩为长边不超过设定值的 JPG。费用由你的令牌、百炼账号或上游渠道按成功生成的图片张数结算；拉近人物与每增加一张候选都会增加耗时和相应费用。不同模型对五官、手部与服装的保真度不同，交付前请放大复核。</p>
+          <p>只有开始精修时，照片才会发送到你在设置中配置的平台服务（New API 网关或阿里云百炼），上传前已按设置压缩为长边不超过设定值的 JPG。附加的参考图会先规范为长边不超过 2048 的 JPEG 保存在应用数据目录，并在精修时作为第二张图与原片一起发送；它在提示词中被严格限定为风格参考，不参与换脸、换装或构图，但不同模型对多图指令的遵循程度不同，交付前请放大复核人物、服装与道具是否仍来自原片。费用由你的令牌、百炼账号或上游渠道按成功生成的图片张数结算；拉近人物、参考图与每增加一张候选都会增加耗时和相应费用。</p>
+          <p>「检查更新」只访问公开的 GitHub Release 接口，不会发送你的 API Key 或照片；Windows 更新包会校验 GitHub 公布的 SHA-256 后静默安装并重启，Android 会下载官方 APK 并打开系统安装器（需要允许「安装未知应用」）。桌面端手动生成的配置二维码包含 API Key 明文，只用于自己信任的手机近距离扫描，用完请立即关闭，不要截图或分享；扫码导入的配置会写入手机的应用私有存储，不会上传到任何服务器。</p>
         </div>
         <div class="guide-card">
           <h2>方法论来源与快捷操作</h2>
@@ -3179,6 +3808,13 @@
     });
     $("#settingsBtn")?.addEventListener("click", () => openSettings("connection"));
     $("#gatewayPill")?.addEventListener("click", () => openSettings("connection"));
+    $("#updateBtn")?.addEventListener("click", () => {
+      if (state.update.info && state.update.info.hasUpdate && !state.update.error) {
+        openUpdateModal();
+      } else {
+        void checkForUpdates(true);
+      }
+    });
     $("#logsBtn")?.addEventListener("click", toggleLogDrawer);
     $("#outputBtn")?.addEventListener("click", openOutputDir);
     bindLogDrawer();
@@ -3205,6 +3841,8 @@
         if (modalKind === "settings") {
           event.preventDefault();
           requestCloseSettings();
+        } else if (modalKind === "update" && state.update.installing) {
+          event.preventDefault();
         } else if (modalKind) {
           closeModal();
           event.preventDefault();
@@ -3264,7 +3902,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.3.1";
+      state.version = (data && data.version) || "0.4.0";
       state.platform = (data && data.platform) || "windows";
       document.body.classList.toggle("platform-android", state.platform === "android");
       state.settings = (data && data.settings) || null;
@@ -3278,6 +3916,11 @@
         highpVariant: p.highpVariant === "unlimited" ? "unlimited" : "cg",
         zoomSubject: !!p.zoomSubject,
         outputCount: clampOutputCount(p.outputCount),
+        referencePath: p.referencePath || null,
+        referenceName: p.referenceName || "",
+        referenceWidth: Number(p.referenceWidth) || 0,
+        referenceHeight: Number(p.referenceHeight) || 0,
+        referenceThumb: p.referenceThumb || null,
         candidates: Array.isArray(p.candidates) ? p.candidates : [],
         selectedCandidate: Math.max(0, Number(p.selectedCandidate) || 0),
         status: p.status || "pending",
@@ -3287,6 +3930,7 @@
       state.unreadLogs = 0;
       state.guideRendered = false;
       await setupLogStream();
+      setupUpdateListener();
 
       renderTopbar();
       updateNavBadges();
@@ -3301,9 +3945,12 @@
       }
       hideBoot();
       setupDragDrop();
-      if (!state.syncAll) {
-        /* keep the stored preference intact */
-      }
+      // Auto-check GitHub releases after startup (non-blocking, silent on failure).
+      window.setTimeout(() => {
+        if (!state.update.checked && !state.update.checking && !state.update.installing && !state.batch.running) {
+          void checkForUpdates(false);
+        }
+      }, 1800);
     } catch (error) {
       showFatal(error);
     }

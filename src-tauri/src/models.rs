@@ -50,6 +50,9 @@ pub struct PhotoVersion {
     pub protocol: String,
     #[serde(default)]
     pub prompt: String,
+    /// File name of the style reference image used for this version, if any.
+    #[serde(default)]
+    pub reference_name: String,
 }
 
 /// One generated candidate from the latest retouch run. The selected candidate
@@ -109,6 +112,17 @@ pub struct Photo {
     /// Number of candidate images requested per retouch run (1..=6, default 2).
     #[serde(default = "default_output_count")]
     pub output_count: u8,
+    /// Optional style reference image stored in the app data `references/` dir.
+    /// It only guides colour, lighting, makeup finish and overall polish; the
+    /// person, costume, pose and background always come from the source photo.
+    #[serde(default)]
+    pub reference_path: Option<String>,
+    #[serde(default)]
+    pub reference_name: String,
+    #[serde(default)]
+    pub reference_width: u32,
+    #[serde(default)]
+    pub reference_height: u32,
     #[serde(default)]
     pub prompt_used: Option<String>,
     #[serde(default)]
@@ -143,6 +157,10 @@ pub struct Photo {
     pub before_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_preview: Option<String>,
+    /// Small data URL preview of the attached reference image. Transient,
+    /// stripped from library.json like the other previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_thumb: Option<String>,
 }
 
 impl Photo {
@@ -164,6 +182,10 @@ impl Photo {
             highp_variant: default_highp_variant(),
             zoom_subject: false,
             output_count: default_output_count(),
+            reference_path: None,
+            reference_name: String::new(),
+            reference_width: 0,
+            reference_height: 0,
             prompt_used: None,
             output_path: None,
             output_width: None,
@@ -179,6 +201,7 @@ impl Photo {
             after_thumb: None,
             before_preview: None,
             after_preview: None,
+            reference_thumb: None,
         }
     }
 

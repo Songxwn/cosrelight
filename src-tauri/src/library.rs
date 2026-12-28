@@ -38,6 +38,7 @@ pub fn load_library(data_dir: &Path) -> Vec<Photo> {
         // Preview payloads are transient, never restore stale ones from disk.
         photo.before_preview = None;
         photo.after_preview = None;
+        photo.reference_thumb = None;
         if photo.status == PhotoStatus::Processing {
             photo.status = PhotoStatus::Pending;
             photo.error = Some("上次精修被意外中断，已恢复到待修状态，可重新开始。".to_string());
@@ -58,6 +59,7 @@ pub fn save_library(data_dir: &Path, photos: &[Photo]) -> Result<(), String> {
             copy.after_thumb = None;
             copy.before_preview = None;
             copy.after_preview = None;
+            copy.reference_thumb = None;
             for candidate in copy.candidates.iter_mut() {
                 candidate.thumb = None;
             }
@@ -66,6 +68,37 @@ pub fn save_library(data_dir: &Path, photos: &[Photo]) -> Result<(), String> {
         .collect();
     let bytes = serde_json::to_vec_pretty(&persisted).map_err(|e| format!("队列序列化失败: {e}"))?;
     fs::write(library_path(data_dir), bytes).map_err(|e| format!("无法保存队列: {e}"))
+}
+
+/// Thumbnail path for a stored reference image. Keyed by the reference blob's
+/// file stem so photos that share a synced reference also share one thumbnail.
+pub fn reference_thumb_path(previews_dir: &Path, reference_path: &str) -> PathBuf {
+    let stem = Path::new(reference_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("reference");
+    previews_dir.join(format!("reference_{stem}_thumb.jpg"))
+}
+
+/// Save the small thumbnail shown in the inspector's reference card.
+pub fn save_reference_thumb(
+    previews_dir: &Path,
+    reference_path: &str,
+    img: &DynamicImage,
+) -> Result<(), String> {
+    fs::create_dir_all(previews_dir).map_err(|e| format!("无法创建参考图缩略图目录: {e}"))?;
+    let bytes = preview_jpeg(img, THUMB_EDGE, THUMB_QUALITY)?;
+    fs::write(reference_thumb_path(previews_dir, reference_path), bytes)
+        .map_err(|e| format!("无法写入参考图缩略图: {e}"))
+}
+
+/// Attach the reference thumbnail data URL when a reference is present.
+pub fn attach_reference_thumb(previews_dir: &Path, photo: &mut Photo) {
+    photo.reference_thumb = photo
+        .reference_path
+        .as_deref()
+        .filter(|path| !path.is_empty())
+        .and_then(|path| read_jpeg_data_url(&reference_thumb_path(previews_dir, path)));
 }
 
 /// Attach the small thumbnails used by the filmstrip and gallery.
@@ -77,6 +110,7 @@ pub fn attach_thumbs(previews_dir: &Path, photo: &mut Photo) {
     } else {
         None
     };
+    attach_reference_thumb(previews_dir, photo);
 }
 
 /// Attach both thumbnails and large previews.
@@ -86,6 +120,7 @@ pub fn attach_all_previews(previews_dir: &Path, photo: &mut Photo) {
     photo.after_thumb = read_jpeg_data_url(&files.after_thumb);
     photo.before_preview = read_jpeg_data_url(&files.before_full);
     photo.after_preview = read_jpeg_data_url(&files.after_full);
+    attach_reference_thumb(previews_dir, photo);
 }
 
 /// Write the 1600px and 480px JPEG previews for a stage (`before` / `after`).
@@ -178,6 +213,11 @@ mod tests {
         photo.before_thumb = Some("data:image/jpeg;base64,AAAA".into());
         photo.before_preview = Some("data:image/jpeg;base64,BBBB".into());
         photo.after_preview = Some("data:image/jpeg;base64,CCCC".into());
+        photo.reference_path = Some("references/ref-1.jpg".into());
+        photo.reference_name = "style.webp".into();
+        photo.reference_width = 1024;
+        photo.reference_height = 1536;
+        photo.reference_thumb = Some("data:image/jpeg;base64,FFFF".into());
         photo.candidates.push(crate::models::PhotoCandidate {
             output_path: "out_1.jpg".into(),
             width: 1024,
@@ -197,16 +237,23 @@ mod tests {
         let frontend = serde_json::to_value(&photo).unwrap();
         assert_eq!(frontend.get("beforeThumb").and_then(|v| v.as_str()), Some("data:image/jpeg;base64,AAAA"));
         assert_eq!(frontend.get("afterPreview").and_then(|v| v.as_str()), Some("data:image/jpeg;base64,CCCC"));
+        assert_eq!(frontend.get("referenceThumb").and_then(|v| v.as_str()), Some("data:image/jpeg;base64,FFFF"));
 
         save_library(&dir, &[photo.clone()]).unwrap();
         let raw = fs::read_to_string(dir.join("library.json")).unwrap();
         assert!(!raw.contains("data:image"));
         assert!(raw.contains("cos.jpg"));
+        assert!(raw.contains("referencePath"));
+        assert!(raw.contains("style.webp"));
 
         let loaded = load_library(&dir);
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].before_thumb.is_none());
         assert!(loaded[0].after_preview.is_none());
+        assert!(loaded[0].reference_thumb.is_none());
+        assert_eq!(loaded[0].reference_name, "style.webp");
+        assert_eq!(loaded[0].reference_width, 1024);
+        assert_eq!(loaded[0].reference_path.as_deref(), Some("references/ref-1.jpg"));
         assert_eq!(loaded[0].candidates.len(), 2);
         assert!(loaded[0].candidates.iter().all(|c| c.thumb.is_none()));
         assert_eq!(loaded[0].candidates[1].output_path, "out_2.jpg");

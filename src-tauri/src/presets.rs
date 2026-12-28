@@ -71,9 +71,30 @@ fn framing_line(aspect: &str) -> String {
     }
 }
 
+/// Appended to New API prompts when a style reference image is attached as
+/// Image 2. The source photo is always Image 1; the reference only guides the
+/// finish and must never replace the person, outfit, pose or background.
+pub const REFERENCE_IMAGE_PROMPT_EN: &str = "REFERENCE IMAGE (style reference, Image 2):
+- This request contains two images. Image 1 is the actual photograph to retouch and the only source of identity, face, expression, pose, body, costume, props and background.
+- Image 2 is a STYLE REFERENCE ONLY: borrow its colour grading and white balance, lighting softness and contrast, skin luminosity and retouch level, makeup finish, atmosphere and overall polish, then apply that finish to Image 1.
+- Never copy, swap, blend or replace the person, face, hair, outfit, pose, framing, background, props, readable text or watermark from Image 2. Do not output two people, a collage or a copy of Image 2. Ignore any text or watermark in Image 2.
+- If the reference style conflicts with the active protection/beauty contract or the original photo's content, follow the active contract and keep Image 1's content intact.";
+
 /// Compile a preset, the selected High-P direction, the photographer's extra
 /// direction and the applicable contract into one prompt for the image model.
 pub fn build_prompt(preset: &Preset, custom_prompt: &str, aspect: &str, highp_variant: &str) -> String {
+    build_prompt_with_reference(preset, custom_prompt, aspect, highp_variant, false)
+}
+
+/// Same as `build_prompt`, optionally adding the style-reference instructions
+/// when the request carries a second (reference) image.
+pub fn build_prompt_with_reference(
+    preset: &Preset,
+    custom_prompt: &str,
+    aspect: &str,
+    highp_variant: &str,
+    has_reference: bool,
+) -> String {
     let mut prompt = String::new();
     let is_highp = preset.id == "highp";
     let unlimited = highp_variant == "unlimited";
@@ -100,6 +121,11 @@ pub fn build_prompt(preset: &Preset, custom_prompt: &str, aspect: &str, highp_va
         prompt.push_str("\n\n");
     }
 
+    if has_reference {
+        prompt.push_str(REFERENCE_IMAGE_PROMPT_EN);
+        prompt.push_str("\n\n");
+    }
+
     if is_highp {
         prompt.push_str(if unlimited { HIGH_P_UNLIMITED_CONTRACT } else { HIGH_P_CG_CONTRACT });
     } else {
@@ -116,6 +142,7 @@ pub const SUBJECT_ZOOM_PROMPT_EN: &str = "\n\nSUBJECT SCALE (mandatory): The sup
 const BAILIAN_CG_MODE_ZH: &str = "【本轮方向：CG 电影感】以原片人物的脸为身份依据，只把表现方式改成写实三维 CG 动画电影剧照：整体提亮去灰、通透冷调柔光、瓷白发光肌；眼睛在原有基础上略微放大并加清晰双眼皮与成束睫毛，鼻梁略挺、唇形更清晰并带水光渐变；PBR 皮肤带次表面散射与细腻毛孔，头发分束建模并带高光与透光边缘；85mm 人像镜头、柔和侧前主光 + 轮廓光、浅景深。必须严格保留脸型轮廓、五官相对位置与比例、眼眉走向、痣与特征点、发型发色，以及原有姿态、表情、视线方向、服装与背景不变。";
 const BAILIAN_UNLIMITED_MODE_ZH: &str = "【本轮方向：无底线美颜（摄影师已明确授权）】不再保留原始脸型与身材比例，按二次元审美极致重塑小 V 脸、大眼双眼皮、挺鼻、饱满水光唇、瓷白无瑕肌、天鹅颈、细腰与修长美腿；同时守住角色发型发色、瞳色、妆容母题、服装轮廓与道具识别度，保证手部结构自然、五指完整、肢体与材质可信、成片不崩坏。";
 const BAILIAN_COMMON_RULES_ZH: &str = "只输出一张精修成片；不添加文字、字幕、Logo、边框、拼贴或水印；不换脸，不把人物改成别人；保持手部、服装、道具与遮挡关系自然可信。";
+const BAILIAN_REFERENCE_ZH: &str = "【参考图说明】本次输入含两张图：图1 是待修原片，图2 是风格参考图。只参考图2 的色调、白平衡、光影柔硬、对比与通透感、肤质光泽、妆面质感与成片氛围；人物身份、脸型五官、发型发色、表情姿态、服装道具与背景全部以图1 为准。禁止照搬或替换图2 的人物、脸、发型、服装、姿势、构图、背景、文字或水印，不要输出两个人或把图1 人物换成图2 人物。若参考风格与本轮方案冲突，以本轮方案为准。\n";
 
 /// Compile a compact Chinese prompt for Alibaba Cloud Bailian / Qwen-Image
 /// models. Qwen-Image prompts are token limited (1300 tokens for 2.0/2.1,
@@ -129,6 +156,7 @@ pub fn build_bailian_prompt(
     aspect: &str,
     highp_variant: &str,
     zoom_subject: bool,
+    has_reference: bool,
 ) -> String {
     let is_highp = preset.id == "highp";
     let unlimited = highp_variant == "unlimited";
@@ -153,6 +181,9 @@ pub fn build_bailian_prompt(
         if !preset.avoids.is_empty() {
             core.push_str(&format!("避免：{}。\n", preset.avoids.join("；")));
         }
+    }
+    if has_reference {
+        core.push_str(BAILIAN_REFERENCE_ZH);
     }
     core.push_str(BAILIAN_COMMON_RULES_ZH);
     core.push('\n');
@@ -420,21 +451,22 @@ mod tests {
     #[test]
     fn bailian_prompt_is_compact_chinese_with_mode_framing_zoom_and_custom_direction() {
         let natural = preset_by_id("natural").unwrap();
-        let prompt = build_bailian_prompt(&natural, "提亮脸部，保留眼型", "4:5", "cg", true);
+        let prompt = build_bailian_prompt(&natural, "提亮脸部，保留眼型", "4:5", "cg", true, false);
         assert!(prompt.contains("自然精修"));
         assert!(prompt.contains("提亮脸部，保留眼型"));
         assert!(prompt.contains("已裁为 4:5"));
         assert!(prompt.contains("人物已预先拉近放大"));
         assert!(prompt.contains("不添加文字"));
+        assert!(!prompt.contains("【参考图说明】"));
         assert!(prompt.chars().count() <= 1520, "len={}", prompt.chars().count());
 
-        let plain = build_bailian_prompt(&natural, "", "original", "cg", false);
+        let plain = build_bailian_prompt(&natural, "", "original", "cg", false, false);
         assert!(plain.contains("保持原片画幅"));
         assert!(!plain.contains("预先拉近"));
 
         let highp = preset_by_id("highp").unwrap();
-        let cg = build_bailian_prompt(&highp, "保持蓝白配色", "original", "cg", false);
-        let unlimited = build_bailian_prompt(&highp, "保持蓝白配色", "original", "unlimited", false);
+        let cg = build_bailian_prompt(&highp, "保持蓝白配色", "original", "cg", false, false);
+        let unlimited = build_bailian_prompt(&highp, "保持蓝白配色", "original", "unlimited", false, false);
         assert!(cg.contains("CG 电影感"));
         assert!(cg.contains("严格保留"));
         assert!(!cg.contains("无底线美颜"));
@@ -443,6 +475,15 @@ mod tests {
         assert!(!unlimited.contains("CG 电影感"));
         assert!(cg.contains("保持蓝白配色"));
         assert!(unlimited.contains("保持蓝白配色"));
+
+        let with_ref = build_bailian_prompt(&natural, "保持蓝白配色", "original", "cg", false, true);
+        assert!(with_ref.contains("【参考图说明】"));
+        assert!(with_ref.contains("图1 是待修原片"));
+        assert!(with_ref.contains("图2 是风格参考图"));
+        assert!(with_ref.contains("只参考图2 的色调"));
+        assert!(with_ref.contains("不要输出两个人"));
+        assert!(with_ref.contains("保持蓝白配色"));
+        assert!(with_ref.chars().count() <= 1520, "len={}", with_ref.chars().count());
     }
 
     #[test]
@@ -450,12 +491,52 @@ mod tests {
         let long = "光".repeat(1000);
         for preset in all() {
             for variant in ["cg", "unlimited"] {
-                let prompt = build_bailian_prompt(&preset, &long, "4:5", variant, true);
-                assert!(prompt.chars().count() <= 1520, "{} {} len={}", preset.id, variant, prompt.chars().count());
-                assert!(prompt.contains("摄影师补充要求"));
-                assert!(prompt.contains("【构图】"));
-                assert!(prompt.contains("已裁为 4:5"));
-                assert!(prompt.contains("人物已预先拉近放大"));
+                for has_reference in [false, true] {
+                    let prompt = build_bailian_prompt(&preset, &long, "4:5", variant, true, has_reference);
+                    assert!(
+                        prompt.chars().count() <= 1520,
+                        "{} {} ref={} len={}",
+                        preset.id,
+                        variant,
+                        has_reference,
+                        prompt.chars().count()
+                    );
+                    assert!(prompt.contains("摄影师补充要求"));
+                    assert!(prompt.contains("【构图】"));
+                    assert!(prompt.contains("已裁为 4:5"));
+                    assert!(prompt.contains("人物已预先拉近放大"));
+                    assert_eq!(prompt.contains("【参考图说明】"), has_reference);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reference_prompt_is_style_only_and_keeps_image_one_as_source_of_truth() {
+        let natural = preset_by_id("natural").unwrap();
+        let highp = preset_by_id("highp").unwrap();
+        for preset in [&natural, &highp] {
+            for variant in ["cg", "unlimited"] {
+                let without = build_prompt_with_reference(preset, "保持蓝白配色", "4:5", variant, false);
+                let with_ref = build_prompt_with_reference(preset, "保持蓝白配色", "4:5", variant, true);
+                assert_eq!(without, build_prompt(preset, "保持蓝白配色", "4:5", variant));
+                assert!(!without.contains("REFERENCE IMAGE (style reference, Image 2)"));
+                assert!(with_ref.contains("REFERENCE IMAGE (style reference, Image 2)"));
+                assert!(with_ref.contains("Image 1 is the actual photograph"));
+                assert!(with_ref.contains("STYLE REFERENCE ONLY"));
+                assert!(with_ref.contains("Never copy, swap, blend or replace"));
+                assert!(with_ref.contains("Do not output two people"));
+                assert!(with_ref.contains("保持蓝白配色"));
+                // The contract still comes after the reference block.
+                let ref_pos = with_ref.find("REFERENCE IMAGE").unwrap();
+                let contract_pos = if variant == "unlimited" {
+                    with_ref.find("UNLIMITED BEAUTY CONTRACT").unwrap()
+                } else if preset.id == "highp" {
+                    with_ref.find("STYLE-TRANSFER CONTRACT").unwrap()
+                } else {
+                    with_ref.find("PROTECTION CONTRACT").unwrap()
+                };
+                assert!(ref_pos < contract_pos);
             }
         }
     }

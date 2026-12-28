@@ -1,6 +1,6 @@
 [package]
 name = "cosrelight"
-version = "0.3.1"
+version = "0.4.0"
 description = "CosRelight - automated cosplay and convention photo retouching studio powered by New API image models"
 authors = ["Songxwn"]
 edition = "2021"
@@ -27,6 +27,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # Pure-Rust camera RAW decoding and development (demosaic, white balance, sRGB).
 rawler = "0.8.0"
 base64 = "0.22"
+qrcode = { version = "0.14", default-features = false, features = ["std", "svg"] }
+sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 kamadak-exif = "0.6"
@@ -42,6 +44,7 @@ keyring = { version = "3", features = ["windows-native"] }
 # Android SAF picker + read access to selected content URIs.
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-android-fs = "31.0.1"
+tauri-plugin-barcode-scanner = "2"
 
 [profile.release]
 # Keep unwinding so a malformed / unsupported RAW decoder panic is caught at the

@@ -8,6 +8,16 @@
 (() => {
   const CANCEL_MARKER = "__COSRELIGHT_CANCELLED__";
   const img = (name) => `../docs/demo/${name}`;
+  let mockUpdateOverride = null;
+  let mockCameraPermission = "granted";
+  let mockQrScanPayload = null;
+  const mockPlatform = () => {
+    try {
+      return window.localStorage.getItem("cosrelight.mockPlatform") === "android" ? "android" : "windows";
+    } catch (_) {
+      return "windows";
+    }
+  };
 
   const PRESETS = [
     {
@@ -302,11 +312,16 @@
   }
 
   function toUi(item, full = false) {
-    const { _before, _after, ...rest } = item;
+    const { _before, _after, _referenceThumb, ...rest } = item;
     return {
       ...rest,
       zoomSubject: !!item.zoomSubject,
       outputCount: item.outputCount || 2,
+      referencePath: rest.referencePath || null,
+      referenceName: rest.referenceName || "",
+      referenceWidth: Number(rest.referenceWidth) || 0,
+      referenceHeight: Number(rest.referenceHeight) || 0,
+      referenceThumb: _referenceThumb || null,
       selectedCandidate: item.selectedCandidate || 0,
       candidates: (item.candidates || []).map((c) => ({ ...c, thumb: c.thumb || null })),
       error: rest.error ?? null,
@@ -333,8 +348,8 @@
       settings.hasApiKey = settings.provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
       settings.apiRoot = settings.provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       return {
-        version: "0.3.1",
-        platform: "windows",
+        version: "0.4.0",
+        platform: mockPlatform(),
         settings: { ...settings },
         presets: PRESETS,
         library: library.map((item) => toUi(item)),
@@ -431,6 +446,68 @@
       return [img("yao-before.webp")];
     },
 
+    async pick_reference_image() {
+      await delay(120);
+      return img("exusiai-after.webp");
+    },
+
+    async set_photo_reference({ ids, sourcePath }) {
+      await delay(240);
+      const wanted = new Set(ids || []);
+      const raw = String(sourcePath || "");
+      const base = raw.split(/[\\/]/).pop() || "参考图.jpg";
+      const demo = /docs\/demo\/(.+)$/.exec(raw)?.[1];
+      const fields = {
+        referencePath: `references/mock-style-ref.jpg`,
+        referenceName: base,
+        referenceWidth: 1024,
+        referenceHeight: 1536,
+        _referenceThumb: demo ? img(demo) : img("exusiai-after.webp"),
+      };
+      const updated = [];
+      for (const item of library) {
+        if (!wanted.has(item.id)) continue;
+        Object.assign(item, fields);
+        updated.push(toUi(item, true));
+      }
+      if (!updated.length) throw "照片不在队列中，可能已被移除。";
+      return updated;
+    },
+
+    async clear_photo_reference({ ids }) {
+      await delay(160);
+      const wanted = new Set(ids || []);
+      const updated = [];
+      for (const item of library) {
+        if (!wanted.has(item.id)) continue;
+        item.referencePath = null;
+        item.referenceName = "";
+        item.referenceWidth = 0;
+        item.referenceHeight = 0;
+        item._referenceThumb = null;
+        updated.push(toUi(item, true));
+      }
+      return updated;
+    },
+
+    async copy_reference({ ids, fromId }) {
+      await delay(100);
+      const source = library.find((item) => item.id === fromId);
+      if (!source) throw "参考图来源照片不在队列中，可能已被移除。";
+      const wanted = new Set(ids || []);
+      const updated = [];
+      for (const item of library) {
+        if (!wanted.has(item.id)) continue;
+        item.referencePath = source.referencePath || null;
+        item.referenceName = source.referenceName || "";
+        item.referenceWidth = Number(source.referenceWidth) || 0;
+        item.referenceHeight = Number(source.referenceHeight) || 0;
+        item._referenceThumb = source._referenceThumb || null;
+        updated.push(toUi(item, true));
+      }
+      return updated;
+    },
+
     async pick_output_dir() {
       return "F:\\Pictures\\CosRelight\\漫展返图";
     },
@@ -466,6 +543,10 @@
           highpVariant: "cg",
           zoomSubject: false,
           outputCount: 2,
+          referencePath: null,
+          referenceName: "",
+          referenceWidth: 0,
+          referenceHeight: 0,
           promptUsed: null,
           outputPath: null,
           outputWidth: null,
@@ -544,6 +625,9 @@
       const zoomOn = !!req.zoomSubject;
       const variantNote = isHighp ? ` · 高P方向：${HIGHP_LABEL[pv]}` : "";
       const zoomNote = zoomOn ? " · 拉近人物" : "";
+      const refOn = !!item.referencePath;
+      const refNote = refOn ? " · 参考图" : "";
+      const refName = item.referenceName || "参考图";
       const aspectLabel = !req.aspect || req.aspect === "original" ? "原幅" : req.aspect;
       const protoLabel = (p) => (p === "chat" ? "Chat 兼容" : p === "bailian" ? "百炼多模态生成" : "Images API");
       const platformLabel = isBailian ? "阿里云百炼" : "New API";
@@ -551,15 +635,15 @@
       emitLog(
         "info",
         "start",
-        `开始精修 · ${preset.name}${variantNote}${zoomNote} · ${outputCount} 张候选`,
-        `送修 ${aspectLabel}${zoomOn ? " · 主体拉近（裁至 85%）" : ""} · 导出 ${String(settings.exportFormat).toUpperCase()}/${settings.exportSize === "native" ? "模型原尺寸" : settings.exportSize} · 平台 ${platformLabel} · 模型 ${activeModel} · 协议 ${isBailian ? "百炼多模态生成" : settings.protocol === "auto" ? "自动推荐" : protoLabel(settings.protocol)}`,
+        `开始精修 · ${preset.name}${variantNote}${zoomNote}${refNote} · ${outputCount} 张候选`,
+        `送修 ${aspectLabel}${zoomOn ? " · 主体拉近（裁至 85%）" : ""}${refOn ? ` · 参考图「${refName}」（仅风格参考）` : ""} · 导出 ${String(settings.exportFormat).toUpperCase()}/${settings.exportSize === "native" ? "模型原尺寸" : settings.exportSize} · 平台 ${platformLabel} · 模型 ${activeModel} · 协议 ${isBailian ? "百炼多模态生成" : settings.protocol === "auto" ? "自动推荐" : protoLabel(settings.protocol)}`,
         item
       );
       emitLog(
         "info",
         "prompt",
         `提示词已编译 · ${isBailian ? 680 : isHighp ? 3650 : 2100} 字符（浏览器演示为模拟数值）`,
-        `方案：${preset.name}${variantNote}${zoomNote} · 规则：${isHighp ? (pv === "unlimited" ? "高P · 无底线美颜契约" : "高P · CG 电影感契约（严格身份保真）") : "保真契约"} · 平台：${platformLabel} · 补充要求：${(req.customPrompt || "").trim().length} 字符\n[browser preview mock] ${preset.name}${variantNote}${zoomNote}`,
+        `方案：${preset.name}${variantNote}${zoomNote}${refNote} · 规则：${isHighp ? (pv === "unlimited" ? "高P · 无底线美颜契约" : "高P · CG 电影感契约（严格身份保真）") : "保真契约"} · 平台：${platformLabel} · 补充要求：${(req.customPrompt || "").trim().length} 字符\n[browser preview mock] ${preset.name}${variantNote}${zoomNote}${refNote}`,
         item
       );
 
@@ -575,8 +659,8 @@
           "candidate",
           `开始生成候选成片 1/${outputCount}`,
           isBailian
-            ? `阿里云百炼 · model=${activeModel} · 本次请求 n=${outputCount} · size=${uploadSize.replace("x", "*")}`
-            : `New API · 逐张候选请求 · model=${activeModel}`,
+            ? `阿里云百炼 · model=${activeModel} · 本次请求 n=${outputCount} · size=${uploadSize.replace("x", "*")}${refOn ? " · images=2（原片 + 参考图）" : ""}`
+            : `New API · 逐张候选请求 · model=${activeModel}${refOn ? " · 原片 + 参考图" : ""}`,
           item
         );
       }
@@ -585,14 +669,14 @@
           emitLog(
             "info",
             "request",
-            "百炼请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation",
-            `application/json · model=${activeModel} · n=${outputCount} · size=${uploadSize.replace("x", "*")} · image=data URL · prompt_extend=false · watermark=false · 等待模型响应…`,
+            `百炼${retryNote}请求已发送：POST /api/v1/services/aigc/multimodal-generation/generation${refOn ? "（原片 + 参考图）" : ""}`,
+            `application/json · model=${activeModel} · n=${outputCount} · size=${uploadSize.replace("x", "*")} · image=data URL${refOn ? " ×2（原片 + 参考图）" : ""} · prompt_extend=false · watermark=false · 等待模型响应…`,
             item
           );
         } else if (protocol === "chat") {
-          emitLog("info", "request", `Chat ${retryNote}请求已发送：POST /v1/chat/completions`, `application/json · model=${activeModel} · modalities=["image","text"] · messages=[text + image_url(data URL)] · 等待模型响应…`, item);
+          emitLog("info", "request", `Chat ${retryNote}请求已发送：POST /v1/chat/completions${refOn ? "（原片 + 参考图）" : ""}`, `application/json · model=${activeModel} · modalities=["image","text"] · messages=[text + image_url${refOn ? " ×2（原片 + 参考图）" : "(data URL)"}] · 等待模型响应…`, item);
         } else {
-          emitLog("info", "request", `Images ${retryNote}请求已发送：POST /v1/images/edits`, `multipart/form-data · model=${activeModel} · size=${uploadSize} · image=image/jpeg · 等待模型响应…`, item);
+          emitLog("info", "request", `Images ${retryNote}请求已发送：POST /v1/images/edits${refOn ? "（原片 + 参考图）" : ""}`, `multipart/form-data · model=${activeModel} · size=${uploadSize} · image=image/jpeg${refOn ? " ×2（原片 + 参考图）" : ""} · 等待模型响应…`, item);
         }
       };
       sendRequestLog(actualProtocol);
@@ -628,7 +712,7 @@
         isBailian
           ? `百炼响应成功 · 已获取 ${returnedCount} 张候选成片（browser preview mock）`
           : `${protoLabel(actualProtocol)} 响应成功 · 已获取${returnedCount > 1 ? ` ${returnedCount} 张候选图片` : "图片"}（browser preview mock）`,
-        `HTTP 200 · 图片 ${returnedCount} 张 · 耗时 ${waitMs} ms · protocol=${actualProtocol}`,
+        `HTTP 200 · 图片 ${returnedCount} 张 · 耗时 ${waitMs} ms · protocol=${actualProtocol}${refOn ? " · 参考图已随请求发送" : ""}`,
         item
       );
       emitLog("info", "result", `模型返回 ${returnedCount} 张候选图片已接收，开始整理成片`, `实际协议：${protoLabel(actualProtocol)} · 目标画幅 ${aspectLabel} · 导出 ${String(settings.exportFormat).toUpperCase()}`, item);
@@ -657,7 +741,7 @@
         highpVariant: pv,
         zoomSubject: zoomOn,
         outputCount,
-        promptUsed: `[browser preview mock] ${preset.name}${variantNote}${zoomNote}`,
+        promptUsed: `[browser preview mock] ${preset.name}${variantNote}${zoomNote}${refNote}`,
         outputPath: candidates[0].outputPath,
         outputWidth: dims.width,
         outputHeight: dims.height,
@@ -681,11 +765,12 @@
           model: activeModel,
           protocol: actualProtocol,
           prompt: item.promptUsed,
+          referenceName: refOn ? refName : "",
         });
         const message = returnedCount > 1 ? `成片候选 ${index + 1}/${returnedCount} 已保存：${candidate.outputPath.split("\\").pop()}` : `成片已保存：${candidate.outputPath.split("\\").pop()}`;
         emitLog("success", "save", message, `成片 ${dims.width}×${dims.height} · ${String(settings.exportFormat).toUpperCase()} · 候选 ${index + 1}/${returnedCount} · 已写入成片目录（浏览器演示模式）`, item);
       });
-      emitLog("success", "done", `精修完成 · 总耗时 ${(waitMs / 1000).toFixed(1)}s`, `方案：${preset.name}${variantNote}${zoomNote} · 平台：${platformLabel} · 模型：${activeModel} · 实际协议：${protoLabel(actualProtocol)} · 候选 ${returnedCount} 张（已选 1/${returnedCount}） · 当前成片 ${dims.width}×${dims.height} · 历史版本：${item.versions.length}`, item);
+      emitLog("success", "done", `精修完成 · 总耗时 ${(waitMs / 1000).toFixed(1)}s`, `方案：${preset.name}${variantNote}${zoomNote}${refNote} · 平台：${platformLabel} · 模型：${activeModel} · 实际协议：${protoLabel(actualProtocol)} · 候选 ${returnedCount} 张（已选 1/${returnedCount}） · 当前成片 ${dims.width}×${dims.height} · 历史版本：${item.versions.length}`, item);
       return toUi(item, true);
     },
 
@@ -712,6 +797,182 @@
       await delay(80);
       return null;
     },
+
+    async check_github_update() {
+      await delay(420);
+      const base = {
+        currentVersion: "0.4.0",
+        latestVersion: "0.4.0",
+        hasUpdate: false,
+        releaseName: "CosRelight 漫修 v0.4.0",
+        releaseNotes: "",
+        publishedAt: "2026-12-28T05:00:00Z",
+        htmlUrl: "https://github.com/Songxwn/cosrelight/releases/tag/v0.4.0",
+        assetName: "",
+        assetSize: 0,
+        sha256: "",
+        canAutoInstall: false,
+        platform: mockPlatform(),
+      };
+      return { ...base, ...(mockUpdateOverride || {}) };
+    },
+
+    async download_and_install_update({ version }) {
+      const total = (mockUpdateOverride && mockUpdateOverride.assetSize) || (mockPlatform() === "android" ? 19524314 : 5584268);
+      const emit = (stage, percent, message) => {
+        if (typeof api.onUpdate === "function") {
+          api.onUpdate({ stage, downloaded: Math.round((total * percent) / 100), total, percent, message, version });
+        }
+      };
+      emit("downloading", 8, "正在从 GitHub 下载更新包…");
+      await delay(420);
+      emit("downloading", 56, "正在从 GitHub 下载更新包…");
+      await delay(480);
+      emit("verifying", 90, "下载完成，正在校验更新包 SHA-256…");
+      await delay(360);
+      emit("downloaded", 96, "更新包已下载并通过校验。");
+      await delay(200);
+      if (mockPlatform() === "android") {
+        emit("installing", 98, "正在打开系统安装器，请按提示确认覆盖安装…");
+        await delay(240);
+        return {
+          status: "installer_opened",
+          version,
+          assetName: (mockUpdateOverride && mockUpdateOverride.assetName) || `CosRelight_${version}_android-arm64.apk`,
+          message: "更新包已下载并校验，已打开系统安装器（浏览器预览模拟）。请按提示覆盖安装。",
+        };
+      }
+      emit("installing", 98, "正在退出应用并启动静默安装，完成后会自动重新打开…");
+      await delay(260);
+      return {
+        status: "restarting",
+        version,
+        assetName: (mockUpdateOverride && mockUpdateOverride.assetName) || `CosRelight_${version}_x64-setup.exe`,
+        message: "更新包已下载并校验，应用即将退出并自动安装，完成后会自动重新启动（浏览器预览模拟）。",
+      };
+    },
+
+    async open_update_page() {
+      await delay(60);
+      return null;
+    },
+
+    async generate_config_qr() {
+      await delay(380);
+      const buildMockQrSvg = () => {
+        const size = 29;
+        const cells = [];
+        const finder = (ox, oy) => {
+          for (let y = 0; y < 7; y += 1) {
+            for (let x = 0; x < 7; x += 1) {
+              const border = x === 0 || y === 0 || x === 6 || y === 6;
+              const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+              if (border || core) cells.push([ox + x, oy + y]);
+            }
+          }
+        };
+        finder(0, 0);
+        finder(size - 7, 0);
+        finder(0, size - 7);
+        for (let y = 0; y < size; y += 1) {
+          for (let x = 0; x < size; x += 1) {
+            const inFinder = (x < 8 && y < 8) || (x > size - 9 && y < 8) || (x < 8 && y > size - 9);
+            if (inFinder) continue;
+            if (((x * 7 + y * 11 + x * y * 3) % 5) < 2 || ((x + y) % 3 === 0 && (x * y) % 4 === 1)) cells.push([x, y]);
+          }
+        }
+        const rects = cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1"/>`).join("");
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><g fill="#0d0b16">${rects}</g></svg>`;
+      };
+      const svg = buildMockQrSvg();
+      const dataUrl = `data:image/svg+xml;base64,${btoa(svg)}`;
+      const hasNew = !!settings.hasApiKeyNewapi;
+      const hasBai = !!settings.hasApiKeyBailian;
+      return {
+        dataUrl,
+        payloadBytes: 528,
+        provider: settings.provider,
+        hasApiKeyNewapi: hasNew,
+        hasApiKeyBailian: hasBai,
+        summary: `当前平台 ${settings.provider === "bailian" ? "阿里云百炼" : "New API"} · New API ${hasNew ? "含 Key" : "未配置 Key"} · 百炼 ${hasBai ? "含 Key" : "未配置 Key"}`,
+      };
+    },
+
+    async import_config_from_qr({ payload }) {
+      await delay(300);
+      let data = null;
+      try {
+        data = JSON.parse(String(payload || ""));
+      } catch (_) {
+        throw "不是有效的 CosRelight 配置二维码。";
+      }
+      if (!data || data.app !== "cosrelight") throw "这不是 CosRelight 的配置二维码。";
+      if (data.v !== 1) throw "二维码版本不受支持，请先把桌面端与手机端升级到同一版本。";
+      const provider = data.p === "bailian" ? "bailian" : "newapi";
+      if (provider === "bailian" && (!data.bu || !data.bm)) throw "二维码缺少阿里云百炼服务地址或模型名。";
+      if (provider === "newapi" && (!data.u || !data.m)) throw "二维码缺少 New API 地址或模型名。";
+      settings.provider = provider;
+      if (data.u) settings.baseUrl = String(data.u);
+      if (data.m) settings.model = String(data.m);
+      if (data.pr) settings.protocol = ["images", "chat"].includes(data.pr) ? data.pr : "auto";
+      if (data.bu) settings.bailianBaseUrl = String(data.bu);
+      if (data.bm) settings.bailianModel = String(data.bm);
+      if (data.f) settings.exportFormat = data.f === "png" ? "png" : "jpg";
+      if (data.z) settings.exportSize = ["original", "2k", "3k"].includes(data.z) ? data.z : "native";
+      if (data.e) settings.inputEdge = Math.min(4096, Math.max(512, Number(data.e) || 1536));
+      if (data.q) settings.jpegQuality = Math.min(100, Math.max(70, Number(data.q) || 93));
+      if (data.t) settings.requestTimeoutSecs = Math.min(900, Math.max(30, Number(data.t) || 300));
+      if (data.k1) settings.hasApiKeyNewapi = true;
+      if (data.k2) settings.hasApiKeyBailian = true;
+      settings.hasApiKey = provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
+      settings.apiRoot = provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
+      return { ...settings };
+    },
+
+    "plugin:barcode-scanner|check_permissions": async () => {
+      await delay(80);
+      return { camera: mockCameraPermission };
+    },
+
+    "plugin:barcode-scanner|request_permissions": async () => {
+      await delay(160);
+      if (mockCameraPermission === "prompt" || mockCameraPermission === "prompt-with-rationale") mockCameraPermission = "granted";
+      return { camera: mockCameraPermission };
+    },
+
+    "plugin:barcode-scanner|scan": async () => {
+      await delay(420);
+      if (mockCameraPermission !== "granted") throw "No permission to use camera.";
+      if (mockQrScanPayload === "__cancel__") throw "cancelled";
+      const desktopPayload = mockQrScanPayload || JSON.stringify({
+        app: "cosrelight",
+        v: 1,
+        p: "bailian",
+        u: "https://newapi.example.com",
+        m: "gpt-image-1",
+        pr: "auto",
+        bu: "https://dashscope.aliyuncs.com",
+        bm: "qwen-image-3.0-pro",
+        k1: "sk-mock-newapi",
+        k2: "sk-mock-bailian",
+        f: "png",
+        z: "2k",
+        e: 2048,
+        q: 95,
+        t: 420,
+      });
+      return { content: desktopPayload, format: "QR_CODE", bounds: null };
+    },
+  };
+
+  api.setUpdate = (info) => {
+    mockUpdateOverride = info;
+  };
+  api.setCameraPermission = (value) => {
+    mockCameraPermission = value;
+  };
+  api.setQrScanPayload = (value) => {
+    mockQrScanPayload = value;
   };
 
   api.invoke = async (cmd, args = {}) => {

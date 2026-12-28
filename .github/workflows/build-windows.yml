@@ -54,7 +54,7 @@ jobs:
           $target = 'src-tauri\target\x86_64-pc-windows-msvc\release'
           Get-ChildItem "$target\bundle\nsis\*-setup.exe" | Copy-Item -Destination dist
           Get-ChildItem "$target\bundle\msi\*.msi" | Copy-Item -Destination dist
-          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.3.1_x64_portable.exe"
+          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.4.0_x64_portable.exe"
           Get-ChildItem dist | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
       - name: Upload Windows installers as workflow artifact
@@ -113,6 +113,25 @@ jobs:
         working-directory: src-tauri
         run: tauri icon icons/icon.png
 
+      - name: Inject Android self-update plugin and install permission
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/gen/android/app/src/main"
+          MAIN_ACTIVITY="$(find "$APP_DIR/java" -name MainActivity.kt | head -n 1)"
+          if [ -z "$MAIN_ACTIVITY" ]; then
+            echo "MainActivity.kt not found; Android project layout:"
+            find src-tauri/gen/android -maxdepth 6 -type f | sort | head -n 60
+            exit 1
+          fi
+          JAVA_DIR="$(dirname "$MAIN_ACTIVITY")"
+          cp android-patch/UpdaterPlugin.kt "$JAVA_DIR/UpdaterPlugin.kt"
+          MANIFEST="$APP_DIR/AndroidManifest.xml"
+          if ! grep -q 'REQUEST_INSTALL_PACKAGES' "$MANIFEST"; then
+            sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />#' "$MANIFEST"
+          fi
+          grep -n 'uses-permission' "$MANIFEST"
+          ls -l "$JAVA_DIR"
+
       - name: Prepare Android signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -168,7 +187,7 @@ jobs:
           # 16 KB page alignment for native libraries (Android 15+ requirement),
           # then 4-byte alignment for the rest of the archive entries.
           "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
-          OUT="dist/CosRelight_0.3.1_android-arm64.apk"
+          OUT="dist/CosRelight_0.4.0_android-arm64.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_PATH" --ks-type JKS --ks-key-alias "$KEYSTORE_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \

@@ -53,6 +53,8 @@ pub struct CallContext<'a> {
     pub prompt: &'a str,
     pub size: &'a str,
     pub image_jpeg: &'a [u8],
+    /// Optional style reference image (Image 2), already encoded as JPEG.
+    pub reference_jpeg: Option<&'a [u8]>,
     pub cancel: &'a AtomicBool,
     pub trace: TraceFn<'a>,
 }
@@ -63,6 +65,21 @@ fn trace(ctx: &CallContext<'_>, event: TraceEvent) {
 
 fn kb(bytes: usize) -> String {
     format!("{:.1} KB", bytes as f64 / 1024.0)
+}
+
+fn reference_bytes(ctx: &CallContext<'_>) -> Option<&[u8]> {
+    ctx.reference_jpeg.filter(|bytes| !bytes.is_empty())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImagesImageForm {
+    /// Legacy single-image multipart (`image`), unchanged when no reference.
+    Single,
+    /// OpenAI multi-image multipart: both files sent as repeated `image[]`.
+    ArrayPair,
+    /// Compatibility retry for gateways that expect the source as `image` and
+    /// the extra reference as `image[]`.
+    Mixed,
 }
 
 #[derive(Debug, Clone)]
@@ -541,10 +558,18 @@ async fn materialize_image(
     }
 }
 
+fn image_part(bytes: &[u8], file_name: &str) -> Result<Part, ApiFailure> {
+    Part::bytes(bytes.to_vec())
+        .file_name(file_name.to_string())
+        .mime_str("image/jpeg")
+        .map_err(|e| ApiFailure::transport(format!("构造图片上传数据失败: {e}")))
+}
+
 async fn images_post(
     client: &Client,
     ctx: &CallContext<'_>,
     include_size: bool,
+    image_form: ImagesImageForm,
 ) -> Result<Value, ApiFailure> {
     check_cancel(ctx.cancel).map_err(|_| ApiFailure::cancelled())?;
     let mut form = Form::new()
@@ -554,27 +579,56 @@ async fn images_post(
     if include_size {
         form = form.text("size", ctx.size.to_string());
     }
-    let part = Part::bytes(ctx.image_jpeg.to_vec())
-        .file_name("cosplay.jpg")
-        .mime_str("image/jpeg")
-        .map_err(|e| ApiFailure::transport(format!("构造图片上传数据失败: {e}")))?;
-    form = form.part("image", part);
+    let reference = reference_bytes(ctx);
+    match image_form {
+        ImagesImageForm::Single => {
+            form = form.part("image", image_part(ctx.image_jpeg, "cosplay.jpg")?);
+        }
+        ImagesImageForm::ArrayPair => {
+            form = form.part("image[]", image_part(ctx.image_jpeg, "cosplay.jpg")?);
+            if let Some(bytes) = reference {
+                form = form.part("image[]", image_part(bytes, "reference.jpg")?);
+            }
+        }
+        ImagesImageForm::Mixed => {
+            form = form.part("image", image_part(ctx.image_jpeg, "cosplay.jpg")?);
+            if let Some(bytes) = reference {
+                form = form.part("image[]", image_part(bytes, "reference.jpg")?);
+            }
+        }
+    }
 
+    let image_summary = match reference {
+        Some(bytes) => format!(
+            "image=image/jpeg ×2（原片 {} + 参考图 {}）",
+            kb(ctx.image_jpeg.len()),
+            kb(bytes.len())
+        ),
+        None => format!("image=image/jpeg（{}）", kb(ctx.image_jpeg.len())),
+    };
+    let with_reference = reference.is_some();
     trace(
         ctx,
         TraceEvent::new(
             "info",
             "request",
-            if include_size {
-                "Images 请求已发送：POST /v1/images/edits"
-            } else {
+            if !include_size {
                 "Images 重试请求已发送：POST /v1/images/edits（不带 size）"
+            } else if with_reference {
+                "Images 请求已发送：POST /v1/images/edits（原片 + 参考图）"
+            } else {
+                "Images 请求已发送：POST /v1/images/edits"
             },
             Some(format!(
-                "multipart/form-data · model={} · size={} · image=image/jpeg（{}） · prompt={} 字符 · 等待模型响应…",
+                "multipart/form-data · model={} · size={} · {} · form={} · prompt={} 字符 · 等待模型响应…",
                 ctx.model,
                 if include_size { ctx.size } else { "不发送" },
-                kb(ctx.image_jpeg.len()),
+                image_summary,
+                match image_form {
+                    ImagesImageForm::Single => "image",
+                    ImagesImageForm::ArrayPair => "image[]×2",
+                    ImagesImageForm::Mixed => "image + image[]",
+                },
                 ctx.prompt.chars().count()
             )),
         ),
@@ -608,13 +662,15 @@ async fn images_post(
     })
 }
 
-async fn call_images_api(
+/// Retry an Images request once without `size` when the gateway rejects that
+/// parameter. Other failures are returned unchanged.
+async fn images_post_with_size_retry(
     client: &Client,
     ctx: &CallContext<'_>,
-) -> Result<GeneratedImage, ApiFailure> {
-    let started = Instant::now();
-    let value = match images_post(client, ctx, true).await {
-        Ok(value) => value,
+    image_form: ImagesImageForm,
+) -> Result<Value, ApiFailure> {
+    match images_post(client, ctx, true, image_form).await {
+        Ok(value) => Ok(value),
         Err(failure) => {
             if failure.is_cancelled() {
                 return Err(failure);
@@ -640,12 +696,65 @@ async fn call_images_api(
                         )),
                     ),
                 );
-                match images_post(client, ctx, false).await {
-                    Ok(value) => value,
-                    Err(retry_failure) => return Err(retry_failure),
-                }
+                images_post(client, ctx, false, image_form).await
             } else {
-                return Err(failure);
+                Err(failure)
+            }
+        }
+    }
+}
+
+/// Make reference-image failures fall back to Chat in auto mode and explain how
+/// to recover when the Images endpoint / chosen protocol cannot take two images.
+fn with_reference_hint(mut failure: ApiFailure) -> ApiFailure {
+    if failure.is_cancelled() {
+        return failure;
+    }
+    if matches!(failure.status, Some(400) | Some(404) | Some(405) | Some(422) | Some(501)) {
+        failure.fallback = true;
+        let hint = "（参考图需要网关支持多图编辑；如当前 Images 接口不支持，请改用「自动推荐」或「Chat 兼容」协议，或移除参考图后重试）";
+        if !failure.message.contains(hint) {
+            failure.message.push_str(hint);
+        }
+    }
+    failure
+}
+
+async fn call_images_api(
+    client: &Client,
+    ctx: &CallContext<'_>,
+) -> Result<GeneratedImage, ApiFailure> {
+    let started = Instant::now();
+    let value = if reference_bytes(ctx).is_none() {
+        images_post_with_size_retry(client, ctx, ImagesImageForm::Single).await?
+    } else {
+        match images_post_with_size_retry(client, ctx, ImagesImageForm::ArrayPair).await {
+            Ok(value) => value,
+            Err(first_failure) => {
+                if first_failure.is_cancelled() {
+                    return Err(first_failure);
+                }
+                if matches!(first_failure.status, Some(400) | Some(422)) {
+                    trace(
+                        ctx,
+                        TraceEvent::new(
+                            "warn",
+                            "retry",
+                            "Images 网关不接受 image[] 双图表单，改用 image + image[] 兼容格式重试一次",
+                            Some(format!(
+                                "HTTP {} · {}",
+                                first_failure.status.unwrap_or(0),
+                                first_failure.describe()
+                            )),
+                        ),
+                    );
+                    match images_post_with_size_retry(client, ctx, ImagesImageForm::Mixed).await {
+                        Ok(value) => value,
+                        Err(second_failure) => return Err(with_reference_hint(second_failure)),
+                    }
+                } else {
+                    return Err(first_failure);
+                }
             }
         }
     };
@@ -681,42 +790,77 @@ async fn call_images_api(
     })
 }
 
+/// Build the Chat Completions body. Image 1 is the source photo; an optional
+/// Image 2 is the style reference, appended as a second `image_url` part.
+fn build_chat_payload(
+    model: &str,
+    prompt: &str,
+    image_jpeg: &[u8],
+    reference_jpeg: Option<&[u8]>,
+    include_modalities: bool,
+) -> Value {
+    let data_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(image_jpeg));
+    let mut content = vec![
+        json!({"type": "text", "text": prompt}),
+        json!({"type": "image_url", "image_url": {"url": data_uri}}),
+    ];
+    if let Some(reference) = reference_jpeg.filter(|bytes| !bytes.is_empty()) {
+        let reference_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(reference));
+        content.push(json!({"type": "image_url", "image_url": {"url": reference_uri}}));
+    }
+    let mut body = json!({
+        "model": model,
+        "stream": false,
+        "messages": [{
+            "role": "user",
+            "content": content
+        }]
+    });
+    if include_modalities {
+        body["modalities"] = json!(["image", "text"]);
+    }
+    body
+}
+
 async fn chat_post(
     client: &Client,
     ctx: &CallContext<'_>,
     include_modalities: bool,
 ) -> Result<Value, ApiFailure> {
     check_cancel(ctx.cancel).map_err(|_| ApiFailure::cancelled())?;
-    let data_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(ctx.image_jpeg));
-    let mut body = json!({
-        "model": ctx.model,
-        "stream": false,
-        "messages": [{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": ctx.prompt},
-                {"type": "image_url", "image_url": {"url": data_uri}}
-            ]
-        }]
-    });
-    if include_modalities {
-        body["modalities"] = json!(["image", "text"]);
-    }
+    let reference = reference_bytes(ctx);
+    let body = build_chat_payload(
+        ctx.model,
+        ctx.prompt,
+        ctx.image_jpeg,
+        reference,
+        include_modalities,
+    );
+    let image_summary = match reference {
+        Some(bytes) => format!(
+            "image_url ×2（原片 data URL · {} + 参考图 data URL · {}）",
+            kb(ctx.image_jpeg.len()),
+            kb(bytes.len())
+        ),
+        None => format!("image_url(data URL · {})", kb(ctx.image_jpeg.len())),
+    };
     trace(
         ctx,
         TraceEvent::new(
             "info",
             "request",
-            if include_modalities {
-                "Chat 请求已发送：POST /v1/chat/completions"
-            } else {
+            if !include_modalities {
                 "Chat 重试请求已发送：POST /v1/chat/completions（不带 modalities）"
+            } else if reference.is_some() {
+                "Chat 请求已发送：POST /v1/chat/completions（原片 + 参考图）"
+            } else {
+                "Chat 请求已发送：POST /v1/chat/completions"
             },
             Some(format!(
-                "application/json · model={} · modalities={} · messages=[text + image_url(data URL · {})] · prompt={} 字符 · 等待模型响应…",
+                "application/json · model={} · modalities={} · messages=[text + {}] · prompt={} 字符 · 等待模型响应…",
                 ctx.model,
                 if include_modalities { "[\"image\", \"text\"]" } else { "不发送" },
-                kb(ctx.image_jpeg.len()),
+                image_summary,
                 ctx.prompt.chars().count()
             )),
         ),
@@ -1167,5 +1311,43 @@ mod tests {
         let value = json!({"data": [{"id": "gpt-image-1"}, {"id": "gemini-2.5-flash-image"}, "gpt-image-1"]});
         let models = models_from_payload(&value);
         assert_eq!(models, vec!["gemini-2.5-flash-image", "gpt-image-1"]);
+    }
+
+    #[test]
+    fn chat_payload_appends_style_reference_as_second_image() {
+        let plain = build_chat_payload("gemini-2.5-flash-image", "修图", b"source", None, true);
+        let content = plain["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[1]["image_url"]["url"], "data:image/jpeg;base64,c291cmNl");
+        assert_eq!(plain["modalities"], json!(["image", "text"]));
+
+        let with_ref = build_chat_payload("gemini-2.5-flash-image", "修图", b"source", Some(b"ref"), false);
+        let content = with_ref["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[1]["image_url"]["url"], "data:image/jpeg;base64,c291cmNl");
+        assert_eq!(content[2]["type"], "image_url");
+        assert_eq!(content[2]["image_url"]["url"], "data:image/jpeg;base64,cmVm");
+        assert!(with_ref.get("modalities").is_none());
+
+        // An empty reference slice is treated as no reference.
+        let empty_ref = build_chat_payload("m", "p", b"source", Some(b""), false);
+        assert_eq!(empty_ref["messages"][0]["content"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn reference_images_failures_get_fallback_and_actionable_hint() {
+        let failure = ApiFailure::response(Some(422), "only one image is supported", false);
+        let hinted = with_reference_hint(failure);
+        assert!(hinted.fallback);
+        assert!(hinted.message.contains("参考图需要网关支持多图编辑"));
+        assert!(hinted.describe().contains("Chat 兼容"));
+
+        let auth = with_reference_hint(ApiFailure::response(Some(401), "bad key", false));
+        assert!(!auth.fallback);
+        assert!(!auth.message.contains("参考图需要网关支持多图编辑"));
+
+        let cancelled = with_reference_hint(ApiFailure::cancelled());
+        assert!(cancelled.is_cancelled());
     }
 }

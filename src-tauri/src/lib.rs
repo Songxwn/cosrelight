@@ -1,6 +1,7 @@
 mod bailian;
 mod commands;
 mod config;
+mod config_qr;
 mod image_ops;
 mod library;
 mod logging;
@@ -8,6 +9,7 @@ mod models;
 mod newapi;
 mod presets;
 mod raw_ops;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -23,6 +25,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub originals_dir: PathBuf,
     pub previews_dir: PathBuf,
+    pub references_dir: PathBuf,
     pub default_output_dir: String,
     pub config: Mutex<config::Config>,
     pub photos: Mutex<Vec<Photo>>,
@@ -37,7 +40,8 @@ impl AppState {
             .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
         let originals_dir = data_dir.join("originals");
         let previews_dir = data_dir.join("previews");
-        for dir in [&data_dir, &originals_dir, &previews_dir] {
+        let references_dir = data_dir.join("references");
+        for dir in [&data_dir, &originals_dir, &previews_dir, &references_dir] {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("无法创建数据目录 {}: {e}", dir.display()))?;
         }
@@ -63,6 +67,7 @@ impl AppState {
             data_dir,
             originals_dir,
             previews_dir,
+            references_dir,
             default_output_dir,
             config: Mutex::new(config),
             photos: Mutex::new(photos),
@@ -71,11 +76,20 @@ impl AppState {
     }
 }
 
+/// Entry point for the Windows self-update helper process
+/// (`cosrelight.exe --apply-update <installer> <parent_pid> <relaunch>`).
+pub fn run_update_helper(installer: &str, parent_pid: &str, relaunch: &str) -> i32 {
+    updater::run_update_helper(installer, parent_pid, relaunch)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_android_fs::init());
+    let builder = builder
+        .plugin(tauri_plugin_android_fs::init())
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(updater::android_updater_plugin());
     builder
         .setup(|app| {
             let state = AppState::new(app.handle())
@@ -89,9 +103,13 @@ pub fn run() {
             commands::test_connection,
             commands::list_models,
             commands::pick_images,
+            commands::pick_reference_image,
             commands::pick_output_dir,
             commands::import_images,
             commands::update_photo_options,
+            commands::set_photo_reference,
+            commands::clear_photo_reference,
+            commands::copy_reference,
             commands::remove_photo,
             commands::clear_library,
             commands::get_photo_preview,
@@ -102,6 +120,11 @@ pub fn run() {
             commands::open_output_dir,
             commands::open_file_location,
             commands::clear_logs,
+            commands::check_github_update,
+            commands::download_and_install_update,
+            commands::open_update_page,
+            commands::generate_config_qr,
+            commands::import_config_from_qr,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CosRelight");
