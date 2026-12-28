@@ -529,12 +529,12 @@ mod tests {
                 assert!(with_ref.contains("保持蓝白配色"));
                 // The contract still comes after the reference block.
                 let ref_pos = with_ref.find("REFERENCE IMAGE").unwrap();
-                let contract_pos = if variant == "unlimited" {
-                    with_ref.find("UNLIMITED BEAUTY CONTRACT").unwrap()
-                } else if preset.id == "highp" {
-                    with_ref.find("STYLE-TRANSFER CONTRACT").unwrap()
-                } else {
+                let contract_pos = if preset.id != "highp" {
                     with_ref.find("PROTECTION CONTRACT").unwrap()
+                } else if variant == "unlimited" {
+                    with_ref.find("UNLIMITED BEAUTY CONTRACT").unwrap()
+                } else {
+                    with_ref.find("STYLE-TRANSFER CONTRACT").unwrap()
                 };
                 assert!(ref_pos < contract_pos);
             }

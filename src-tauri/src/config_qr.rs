@@ -27,7 +27,7 @@ pub struct ConfigQrPayload {
     pub app: String,
     #[serde(rename = "v")]
     pub version: u8,
-    #[serde(rename = "p")]
+    #[serde(rename = "p", default)]
     pub provider: String,
     #[serde(rename = "u", default)]
     pub base_url: String,
