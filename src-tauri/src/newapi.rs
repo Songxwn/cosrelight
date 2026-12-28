@@ -67,7 +67,7 @@ fn kb(bytes: usize) -> String {
     format!("{:.1} KB", bytes as f64 / 1024.0)
 }
 
-fn reference_bytes(ctx: &CallContext<'_>) -> Option<&[u8]> {
+fn reference_bytes<'a>(ctx: &CallContext<'a>) -> Option<&'a [u8]> {
     ctx.reference_jpeg.filter(|bytes| !bytes.is_empty())
 }
 
