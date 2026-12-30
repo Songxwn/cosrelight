@@ -142,10 +142,10 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **更新弹窗**：展示当前版本、最新版本、发布日期、Release 说明、匹配当前平台的安装包名与大小、是否公布 SHA-256；提供「立即下载并更新」「稍后」「在浏览器打开发布页」「重新检查」。
 - **下载与校验**：点击更新后后端重新读取最新 Release，确认版本未变化，按平台选择资产（Windows：`*_x64-setup.exe`；Android：`*_android-arm64.apk`），下载到应用缓存目录 `updates/`，并校验文件大小与 GitHub 公布的 `digest`（`sha256:`）。校验失败、大小不符或下载中断都会中止更新并保留已有安装；已下载且校验仍有效的安装包会直接复用（例如 Android 首次去开启「安装未知应用」权限后再次点击无需重新下载）。
 - **Windows 自动安装**：下载校验完成后，后端启动当前 exe 的隐藏助手进程（`cosrelight.exe --apply-update <installer> <parent_pid> <relaunch>`）并退出主程序；助手等待主进程结束，运行 NSIS 安装包 `/S` 静默安装（当前用户安装，无需管理员权限），删除临时安装包并重新启动 `%LOCALAPPDATA%\CosRelight\cosrelight.exe`。设置、队列、作品库与凭据保留。
-- **Android 自动安装**：下载 APK 到应用缓存目录后，通过官方 `tauri-plugin-barcode-scanner` 之外的轻量原生插件 `UpdaterPlugin.kt`（注入到生成的 Android 工程）以 `FileProvider` + `ACTION_VIEW`（MIME `application/vnd.android.package-archive`）打开系统安装器；首次使用需要在系统设置中允许 CosRelight「安装未知应用」，插件会自动跳到该设置页并返回中文提示。覆盖安装保留数据，请勿卸载旧版。该功能在 Android 清单中声明 `REQUEST_INSTALL_PACKAGES` 权限。
+- **Android 自动安装**：下载 APK 到应用缓存目录后，通过自包含的轻量原生插件 `UpdaterPlugin.kt`（注入到生成的 Android 工程）以 `FileProvider` + `ACTION_VIEW`（MIME `application/vnd.android.package-archive`）打开系统安装器；首次使用需要在系统设置中允许 CosRelight「安装未知应用」，插件会自动跳到该设置页并返回中文提示。覆盖安装保留数据，请勿卸载旧版。该功能在 Android 清单中声明 `REQUEST_INSTALL_PACKAGES` 权限。
 - **边界**：GitHub 未认证接口有频率限制（约 60 次/小时/IP），超限或网络不可达会给出中文提示，可稍后重试或前往 Release 页面手动下载；自动检查失败不打扰主流程。Windows 更新未做商业代码签名，系统可能显示 SmartScreen 提示；Android 安装始终由系统安装器让用户确认。当前平台没有匹配安装包时弹窗会提示并引导到发布页。
 
-### 手机扫码导入配置（v0.4.0）
+### 手机扫码导入配置（v0.4.0；v0.4.1 修复 Android 扫码闪退）
 
 | 桌面端 · 设置第 04 节（手动生成） | 桌面端 · 配置二维码弹窗 |
 | --- | --- |
@@ -154,7 +154,7 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **桌面端手动生成**：仅在 Windows 桌面端「设置 → 手机扫码导入配置」显示「生成配置二维码」按钮；点击后 Rust 后端用 `qrcode` 生成 SVG 二维码（弹窗内白色底、模块深色，适中纠错等级 M），同时显示摘要（当前平台、New API / 百炼是否含 Key）与载荷字节数。**二维码不持久化、不写日志**；关闭弹窗即从内存与 DOM 清除。
 - **二维码内容**：紧凑 JSON `{app:"cosrelight", v:1, p, u, m, pr, bu, bm, k1, k2, f, z, e, q, t}`，包含当前平台、New API Base URL / 模型 / 协议、百炼服务地址 / 模型、两个平台已保存的 API Key、导出格式 / 尺寸、上传长边、JPG 质量与请求超时；**不包含**照片、队列、成片目录（手机端保持自己的平台专属成片目录）与日志。
 - **安全警告**：二维码包含 API Key 明文。设置页与二维码弹窗均明确警告：仅在自己信任的手机上扫描，不要截图、投屏、发到群里或公开分享；拿到二维码的人可以使用 Key 产生费用。
-- **Android 扫码**：手机端「设置 → 手机扫码导入配置 → 扫描二维码导入」调用 `tauri-plugin-barcode-scanner`（CameraX + ML Kit 条码识别，仅识别 `QR_CODE`）。首次会请求相机权限；权限被拒绝时保持设置页并给出明确提示。扫码结束后自动校验二维码并导入，然后重新打开「连接设置」便于点「测试连接」。
+- **Android 扫码（v0.4.1 自包含实现，不依赖 Google 服务）**：手机端「设置 → 手机扫码导入配置 → 扫描二维码导入」调用 Rust 命令 `scan_qr` → 注入的原生插件 `android-patch/QrScannerPlugin.kt`（CameraX 预览 / 帧分析 + ZXing core 纯 Java QR 解码，仅识别 QR）。**v0.4.0 使用的官方 barcode-scanner 插件依赖 Google Play services 的 ML Kit 条码模型**，在缺少 Google 服务的手机上点击扫码会在初始化识别器时闪退；v0.4.1 已完全移除该依赖（Cargo 依赖、Capability 与 ML Kit 原生库），改为纯 CameraX + ZXing，因此无需 Google Play 服务、也不读取网络状态。首次会请求相机权限；权限被拒绝、取消扫码（画面底部「取消扫码」按钮）或相机启动失败都会通过 `invoke.reject` 转成友好提示，回到设置页而不会崩溃。扫码成功后自动校验二维码并导入，然后重新打开「连接设置」便于点「测试连接」；相机预览覆盖在 WebView 上方，含顶部提示与取消按钮。
 - **导入规则**：校验 `app=cosrelight`、版本 `v=1`、当前平台必填地址与模型、Key 中无空白/控制字符且长度受限；不相关或损坏的二维码返回友好错误（不回显二维码原文，避免意外泄露其他二维码内容）。只合并非空字段：二维码里为空的 Key 不会清除手机已有 Key；本地成片目录永不覆盖；导入成功后配置写入手机端自己的 `config.json` / 凭据存储，不上传到任何服务器。相机权限仅用于扫码，应用不拍照、不录像、不读取相册。
 
 ### 阿里云百炼平台（v0.3.0 / 参考图 v0.4.0）
@@ -170,22 +170,20 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **测试连接**：只读模型列表验证 Key，不生成图片、不消耗生图额度；当前模型不在列表但属于内置百炼图像模型时仍提示可用。
 - **与 New API 配置互不覆盖**：两个平台各自保存 Base URL、模型与 Key（Windows 凭据管理器分别为 `CosRelight.newapi` 与 `CosRelight.bailian`；Android/Linux 为 `api_key_fallback` 与 `api_key_fallback_bailian`）。在设置里切换平台会载入各自保存的值，未保存的草稿在本次弹窗内切换时也会保留。
 
-### Android ARM64（v0.3.0 / v0.4.0 扫码与更新）
+### Android ARM64（v0.3.0 / v0.4.0 扫码与更新 / v0.4.1 扫码修复）
 
 | 手机修图台（390×844） | 手机 · 参考图卡片 | 手机 · 扫码导入配置 |
 | --- | --- | --- |
 | ![手机修图台](docs/screenshots/mobile-studio.png) | ![手机参考图](docs/screenshots/mobile-reference.png) | ![手机扫码导入](docs/screenshots/mobile-settings-transfer.png) |
 
-- **构建产物**：`CosRelight_0.4.0_android-arm64.apk`，仅包含 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37，`versionName 0.4.0`、`versionCode 4000`；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。原生库除 `libcosrelight_lib.so` 外，还包括官方扫码插件内置 ML Kit 带来的 `libimage_processing_util_jni.so` 与 `libsurface_util_jni.so`（均仅 `arm64-v8a`）。
-- **权限说明（无短信；v0.4.0 新增相机扫码与安装更新）**：用 `androguard` 解析发布 APK 的实际合并清单，权限为：
+- **构建产物**：`CosRelight_0.4.1_android-arm64.apk`，仅包含 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37，`versionName 0.4.1`、`versionCode 4001`；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。原生库仅 `lib/arm64-v8a/libcosrelight_lib.so`（v0.4.1 已移除 ML Kit / Play Services 原生库；扫码使用 CameraX + ZXing core 纯 Java/Kotlin 实现）。
+- **权限说明（无短信；v0.4.1 仅网络 + 相机 + 安装更新）**：用 `androguard` 解析发布 APK 的实际合并清单，权限为：
   - `android.permission.INTERNET`：访问 New API / 阿里云百炼 / GitHub Release；
   - `android.permission.REQUEST_INSTALL_PACKAGES`：用于应用内更新下载 APK 后打开系统安装器（首次需在系统设置允许「安装未知应用」）；
   - `android.permission.CAMERA`：**仅**用于扫描桌面端配置二维码，不拍照、不录像、不读取相册；
-  - `android.permission.VIBRATE`：扫码识别时的触觉反馈（来自官方扫码插件）；
-  - `android.permission.ACCESS_NETWORK_STATE`：来自 ML Kit 扫码依赖的网络状态读取；
   - `com.songxwn.cosrelight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`：AndroidX 自动生成的签名级内部权限。
-  - **没有** `SEND_SMS` / `READ_SMS` / `RECEIVE_SMS` / 联系人 / 存储 / 定位等权限，也没有任何短信相关组件或调用。若手机上出现含“短信”的系统弹窗，请先核对 APK 来源与 SHA-256（见 Release），并保留截图确认触发步骤——CosRelight 自身不会申请短信权限。
-- **v0.4.0 扫码与自更新**：`tauri-plugin-barcode-scanner`（CameraX + ML Kit 条码识别）经 `capabilities/mobile.json` 仅向 Android 开放 `scan / cancel / check / request permissions / open app settings`；`android-patch/UpdaterPlugin.kt` 在 CI 注入生成的 Android 工程，提供 `installApk`（FileProvider + 系统安装器）与 `openUrl`（打开发布页）两个原生命令。两者都只由 Rust 后端调用，未向网页暴露任意 Intent。
+  - v0.4.1 已不再包含 `VIBRATE` 与 `ACCESS_NETWORK_STATE`（它们来自被移除的官方扫码 / ML Kit 依赖）。**没有** `SEND_SMS` / `READ_SMS` / `RECEIVE_SMS` / 联系人 / 存储 / 定位等权限，也没有任何短信相关组件或调用。若手机上出现含“短信”的系统弹窗，请先核对 APK 来源与 SHA-256（见 Release），并保留截图确认触发步骤——CosRelight 自身不会申请短信权限。
+- **v0.4.1 扫码闪退修复**：v0.4.0 的官方 `tauri-plugin-barcode-scanner` 使用 `play-services-mlkit-barcode-scanning`（依赖 Google Play services 动态下载的条码模型），在无 Google 服务的手机上点击扫码会在初始化识别器时闪退。v0.4.1 移除该插件及 `capabilities/mobile.json`，改为 CI 注入的自包含 `android-patch/QrScannerPlugin.kt`（CameraX 1.5.1 + `com.google.zxing:core:3.5.3`），在 Android 清单直接声明 `CAMERA` 权限（`uses-feature camera.any required=false`）；Rust 侧 `qr_scanner.rs` 通过 `PluginHandle::run_mobile_plugin_async("scanQr")` 调用，原生插件内部处理运行时相机权限、全屏相机预览 + 取消按钮、Y 平面亮度下采样旋转与 ZXing 解码，所有失败路径都 `invoke.reject` 成中文提示，不会抛出未捕获异常。`UpdaterPlugin.kt` 继续提供 `installApk`（FileProvider + 系统安装器）与 `openUrl`（打开发布页），均只由 Rust 后端调用。
 - **v0.3.1 导航修复**：设置弹层在手机上显示时，底部导航保持在弹层之上且可点击：点任意 Tab（修图台 / 作品库 / 指南）或再次点「设置」即可离开设置并回到主页面；已修改且校验通过的设置会自动保存，校验未通过（例如新平台未填 Key）的草稿会提示并放弃，不再把人困在设置里。Android 系统返回键/手势也会关闭当前设置或确认弹窗（通过 History API 哨兵）而不会退出应用；X、关闭按钮与底部安全区在 360×640 短屏上也保持可点。
 - **签名**：仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12 签名密钥）与 `ANDROID_KEYSTORE_PASSWORD` 保存固定签名密钥，后续版本可覆盖升级；若 Secrets 未配置，CI 会临时生成一次性密钥并在日志中说明（此时跨版本升级需先卸载旧版）。
 - **移动端界面**：`max-width: 900px` 断点把左侧导航变为底部固定导航（修图台 / 作品库 / 指南 / 设置），顶栏吸顶并隐藏次要按钮文字；修图台改为单列（舞台 → 候选条 → 队列 → 成片设置 → 参考图），查看器高度自适应，弹窗为底部抽屉式，设置表单、使用指南、作品库与日志抽屉均适配窄屏与安全区（`env(safe-area-inset-*)`）；无横向溢出。
