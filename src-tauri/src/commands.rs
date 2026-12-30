@@ -1885,6 +1885,15 @@ pub fn generate_config_qr(
     crate::config_qr::generate_qr(&cfg)
 }
 
+/// Open the self-contained Android camera QR scanner (CameraX + ZXing, no
+/// Google Play services) and resolve with the decoded text. The scanner handles
+/// the CAMERA runtime permission itself; cancellation rejects with a friendly
+/// "已取消扫码" message.
+#[tauri::command]
+pub async fn scan_qr(app: AppHandle) -> Result<String, String> {
+    crate::qr_scanner::scan_qr(&app).await
+}
+
 /// Validate and import a scanned configuration QR payload on the phone. Only
 /// connection/export preferences and non-empty API keys are applied; the local
 /// output directory and any existing key not present in the QR are preserved.

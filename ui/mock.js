@@ -348,7 +348,7 @@
       settings.hasApiKey = settings.provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
       settings.apiRoot = settings.provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       return {
-        version: "0.4.0",
+        version: "0.4.1",
         platform: mockPlatform(),
         settings: { ...settings },
         presets: PRESETS,
@@ -801,13 +801,13 @@
     async check_github_update() {
       await delay(420);
       const base = {
-        currentVersion: "0.4.0",
-        latestVersion: "0.4.0",
+        currentVersion: "0.4.1",
+        latestVersion: "0.4.1",
         hasUpdate: false,
-        releaseName: "CosRelight 漫修 v0.4.0",
+        releaseName: "CosRelight 漫修 v0.4.1",
         releaseNotes: "",
-        publishedAt: "2026-12-28T05:00:00Z",
-        htmlUrl: "https://github.com/Songxwn/cosrelight/releases/tag/v0.4.0",
+        publishedAt: "2026-12-30T05:00:00Z",
+        htmlUrl: "https://github.com/Songxwn/cosrelight/releases/tag/v0.4.1",
         assetName: "",
         assetSize: 0,
         sha256: "",
@@ -929,22 +929,17 @@
       return { ...settings };
     },
 
-    "plugin:barcode-scanner|check_permissions": async () => {
-      await delay(80);
-      return { camera: mockCameraPermission };
-    },
-
-    "plugin:barcode-scanner|request_permissions": async () => {
-      await delay(160);
-      if (mockCameraPermission === "prompt" || mockCameraPermission === "prompt-with-rationale") mockCameraPermission = "granted";
-      return { camera: mockCameraPermission };
-    },
-
-    "plugin:barcode-scanner|scan": async () => {
+    async scan_qr() {
       await delay(420);
-      if (mockCameraPermission !== "granted") throw "No permission to use camera.";
-      if (mockQrScanPayload === "__cancel__") throw "cancelled";
-      const desktopPayload = mockQrScanPayload || JSON.stringify({
+      if (mockCameraPermission === "prompt" || mockCameraPermission === "prompt-with-rationale") {
+        mockCameraPermission = "granted";
+      }
+      if (mockCameraPermission !== "granted") {
+        throw "需要相机权限才能扫描配置二维码，请在系统设置中允许 CosRelight 使用相机后重试";
+      }
+      if (mockQrScanPayload === "__cancel__") throw "已取消扫码。";
+      if (mockQrScanPayload) return String(mockQrScanPayload);
+      return JSON.stringify({
         app: "cosrelight",
         v: 1,
         p: "bailian",
@@ -961,7 +956,6 @@
         q: 95,
         t: 420,
       });
-      return { content: desktopPayload, format: "QR_CODE", bounds: null };
     },
   };
 

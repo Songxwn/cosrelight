@@ -8,6 +8,7 @@ mod logging;
 mod models;
 mod newapi;
 mod presets;
+mod qr_scanner;
 mod raw_ops;
 mod updater;
 
@@ -88,8 +89,8 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_android_fs::init())
-        .plugin(tauri_plugin_barcode_scanner::init())
-        .plugin(updater::android_updater_plugin());
+        .plugin(updater::android_updater_plugin())
+        .plugin(qr_scanner::android_qr_plugin());
     builder
         .setup(|app| {
             let state = AppState::new(app.handle())
@@ -125,6 +126,7 @@ pub fn run() {
             commands::open_update_page,
             commands::generate_config_qr,
             commands::import_config_from_qr,
+            commands::scan_qr,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CosRelight");

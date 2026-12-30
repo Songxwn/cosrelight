@@ -54,7 +54,7 @@ jobs:
           $target = 'src-tauri\target\x86_64-pc-windows-msvc\release'
           Get-ChildItem "$target\bundle\nsis\*-setup.exe" | Copy-Item -Destination dist
           Get-ChildItem "$target\bundle\msi\*.msi" | Copy-Item -Destination dist
-          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.4.0_x64_portable.exe"
+          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.4.1_x64_portable.exe"
           Get-ChildItem dist | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
       - name: Upload Windows installers as workflow artifact
@@ -113,7 +113,7 @@ jobs:
         working-directory: src-tauri
         run: tauri icon icons/icon.png
 
-      - name: Inject Android self-update plugin and install permission
+      - name: Inject Android native plugins, permissions and QR scanner dependencies
         run: |
           set -euo pipefail
           APP_DIR="src-tauri/gen/android/app/src/main"
@@ -125,11 +125,45 @@ jobs:
           fi
           JAVA_DIR="$(dirname "$MAIN_ACTIVITY")"
           cp android-patch/UpdaterPlugin.kt "$JAVA_DIR/UpdaterPlugin.kt"
+          cp android-patch/QrScannerPlugin.kt "$JAVA_DIR/QrScannerPlugin.kt"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text()
+          internet = '<uses-permission android:name="android.permission.INTERNET" />'
+          if "android.permission.REQUEST_INSTALL_PACKAGES" not in s:
+              s = s.replace(internet, internet + '\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />')
+          if "android.permission.CAMERA" not in s:
+              s = s.replace(internet, internet + '\n    <uses-permission android:name="android.permission.CAMERA" />')
+          if "android.hardware.camera.any" not in s:
+              s = s.replace('</manifest>', '    <uses-feature android:name="android.hardware.camera.any" android:required="false" />\n</manifest>')
+          manifest.write_text(s)
+
+          gradle = Path("src-tauri/gen/android/app/build.gradle.kts")
+          g = gradle.read_text()
+          deps = [
+              '    implementation("androidx.camera:camera-core:1.5.1")',
+              '    implementation("androidx.camera:camera-camera2:1.5.1")',
+              '    implementation("androidx.camera:camera-lifecycle:1.5.1")',
+              '    implementation("androidx.camera:camera-view:1.5.1")',
+              '    implementation("com.google.zxing:core:3.5.3")',
+          ]
+          add = [d for d in deps if d.strip() not in g]
+          if add:
+              marker = '    implementation("androidx.webkit:webkit:1.14.0")'
+              if marker in g:
+                  g = g.replace(marker, marker + "\n" + "\n".join(add), 1)
+              elif "dependencies {" in g:
+                  idx = g.index("dependencies {") + len("dependencies {")
+                  g = g[:idx] + "\n" + "\n".join(add) + g[idx:]
+              else:
+                  g += "\ndependencies {\n" + "\n".join(add) + "\n}\n"
+              gradle.write_text(g)
+          PY
           MANIFEST="$APP_DIR/AndroidManifest.xml"
-          if ! grep -q 'REQUEST_INSTALL_PACKAGES' "$MANIFEST"; then
-            sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />#' "$MANIFEST"
-          fi
-          grep -n 'uses-permission' "$MANIFEST"
+          grep -n 'uses-permission\|uses-feature' "$MANIFEST"
+          grep -n 'camera\|zxing' src-tauri/gen/android/app/build.gradle.kts
           ls -l "$JAVA_DIR"
 
       - name: Prepare Android signing keystore
@@ -187,7 +221,7 @@ jobs:
           # 16 KB page alignment for native libraries (Android 15+ requirement),
           # then 4-byte alignment for the rest of the archive entries.
           "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
-          OUT="dist/CosRelight_0.4.0_android-arm64.apk"
+          OUT="dist/CosRelight_0.4.1_android-arm64.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_PATH" --ks-type JKS --ks-key-alias "$KEYSTORE_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \

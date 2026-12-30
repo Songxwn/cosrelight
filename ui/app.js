@@ -287,7 +287,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.4.0",
+    version: "0.4.1",
     platform: "windows",
     settings: null,
     presets: [],
@@ -652,7 +652,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.4.0"}`;
+    if (version) version.textContent = `v${state.version || "0.4.1"}`;
     updateNavBadges();
     updateLogButton();
     updateTopbarButton();
@@ -2693,50 +2693,31 @@
       toast("扫码导入配置仅在 Android 手机 App 中可用；桌面端请在设置中生成二维码。", "info");
       return;
     }
+    const wasSettings = modalKind === "settings";
+    const reopenTransfer = () => {
+      if (wasSettings && !modalKind) openSettings("transfer");
+    };
     state.configQrBusy = true;
     try {
-      let permission = "";
-      try {
-        const checked = await invoke("plugin:barcode-scanner|check_permissions");
-        permission = (checked && checked.camera) || "";
-      } catch (error) {
-        console.warn("CosRelight: barcode permission check failed", error);
-      }
-      if (permission !== "granted") {
-        try {
-          const requested = await invoke("plugin:barcode-scanner|request_permissions", { permissions: ["camera"] });
-          permission = (requested && requested.camera) || "";
-        } catch (error) {
-          toast(normalizeError(error), "error", "无法请求相机权限");
-          return;
-        }
-      }
-      if (permission !== "granted") {
-        toast("需要相机权限才能扫描配置二维码。请到系统设置中允许 CosRelight 使用相机后重试。", "warning", "未获得相机权限");
-        return;
-      }
-      const wasSettings = modalKind === "settings";
       if (modalKind) closeModal();
-      toast("请将桌面端设置里的配置二维码对准摄像头。", "info", "正在打开相机扫码…");
-      const reopenTransfer = () => {
-        if (wasSettings && !modalKind) openSettings("transfer");
-      };
-      let scanned = null;
+      let content = "";
       try {
-        scanned = await invoke("plugin:barcode-scanner|scan", { windowed: false, formats: ["QR_CODE"], cameraDirection: "back" });
+        // One native command handles CAMERA permission, CameraX preview and
+        // ZXing QR decoding (no Google Play services needed).
+        const scanned = await invoke("scan_qr");
+        content = typeof scanned === "string" ? scanned : scanned && scanned.content ? String(scanned.content) : "";
       } catch (error) {
         const message = normalizeError(error);
-        if (/cancel/i.test(message)) {
-          toast("已取消扫码。", "info");
-        } else if (/permission|相机/i.test(message)) {
-          toast("无法使用相机：请在系统设置中允许 CosRelight 使用相机后重试。", "warning", "扫码失败");
+        if (message.includes("已取消扫码")) {
+          toast(message, "info");
+        } else if (message.includes("相机权限")) {
+          toast(message, "warning", "需要相机权限");
         } else {
-          toast(`扫码失败：${message}`, "error", "扫码失败");
+          toast(message, "error", "扫码失败");
         }
         reopenTransfer();
         return;
       }
-      const content = scanned && scanned.content ? String(scanned.content) : "";
       if (!content) {
         toast("没有读到二维码内容，请靠近二维码后重试。", "warning", "扫码失败");
         reopenTransfer();
@@ -3012,7 +2993,7 @@
                 ? `<div class="settings-update-row">
                     <div class="settings-update-copy">
                       <strong>${icon("qr")} 扫描桌面端二维码</strong>
-                      <small>桌面端打开「设置 → 手机扫码导入配置 → 生成配置二维码」。首次扫码会请求相机权限；只导入连接与导出偏好，不会改动手机里的照片、队列与成片目录。</small>
+                      <small>桌面端打开「设置 → 手机扫码导入配置 → 生成配置二维码」。使用内置相机扫码（CameraX + ZXing，无需 Google 服务）；首次扫码会请求相机权限；只导入连接与导出偏好，不会改动手机里的照片、队列与成片目录。</small>
                     </div>
                     <button class="btn btn-small btn-soft" id="scanConfigQrBtn" type="button">${icon("qr")} 扫描二维码导入</button>
                   </div>`
@@ -3902,7 +3883,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.4.0";
+      state.version = (data && data.version) || "0.4.1";
       state.platform = (data && data.platform) || "windows";
       document.body.classList.toggle("platform-android", state.platform === "android");
       state.settings = (data && data.settings) || null;
