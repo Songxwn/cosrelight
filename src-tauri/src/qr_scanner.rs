@@ -10,6 +10,7 @@ pub struct AndroidQrHandle(pub tauri::plugin::PluginHandle<tauri::Wry>);
 
 #[cfg(target_os = "android")]
 pub fn android_qr_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri::Manager;
     tauri::plugin::Builder::<tauri::Wry>::new("cos-qr")
         .setup(|app, api| {
             let handle =

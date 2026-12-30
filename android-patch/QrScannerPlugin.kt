@@ -79,6 +79,10 @@ class QrScannerPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("扫码正在进行中，请先完成或取消当前扫码")
       return
     }
+    if (!isPermissionDeclared(PERMISSION_ALIAS_CAMERA)) {
+      invoke.reject("缺少相机权限声明，请安装最新版本后重试")
+      return
+    }
     if (getPermissionState(PERMISSION_ALIAS_CAMERA) != PermissionState.GRANTED) {
       savedInvoke = invoke
       try {
