@@ -340,13 +340,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 **Windows x64**
 
-- `CosRelight_0.4.0_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面；也是应用内自动更新的安装包格式。
-- `CosRelight_0.4.0_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.4.0_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.4.1_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面；也是应用内自动更新的安装包格式。
+- `CosRelight_0.4.1_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.4.1_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 **Android ARM64**
 
-- `CosRelight_0.4.0_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。扫码导入配置需要相机权限，应用内更新需要允许「安装未知应用」。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
+- `CosRelight_0.4.1_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。扫码导入配置需要相机权限（v0.4.1 起无需 Google 服务），应用内更新需要允许「安装未知应用」。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
 
 Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或阿里云百炼；检查更新还需要能访问 GitHub。Windows 安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源与 SHA-256 后选择「仍要运行」。Android APK 使用仓库固定的发布签名密钥签名（v2 + v3 方案验证通过），首次安装同样需要确认系统未知来源提示。
 
@@ -390,7 +390,7 @@ Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或�
   3. 收集 `*-setup.exe`、`*.msi`，并把 `cosrelight.exe` 复制为 `CosRelight_<版本>_x64_portable.exe`。
 - **Android 流程**：
   1. `tauri android init --ci --skip-targets-install` 生成 Android Studio 工程，并用 `tauri icon icons/icon.png` 写入启动图标。
-  2. **注入自更新插件与安装权限**：把 `android-patch/UpdaterPlugin.kt` 复制到生成的工程包目录（与 `MainActivity.kt` 同目录），并在 `AndroidManifest.xml` 的 `INTERNET` 旁加入 `REQUEST_INSTALL_PACKAGES`；`tauri-plugin-barcode-scanner`（CameraX + ML Kit）与 `tauri-plugin-android-fs` 由 Cargo 依赖自动合并其清单与原生库。
+  2. **注入原生插件、权限与扫码依赖**：把 `android-patch/UpdaterPlugin.kt` 与 `android-patch/QrScannerPlugin.kt` 复制到生成的工程包目录（与 `MainActivity.kt` 同目录）；在 `AndroidManifest.xml` 的 `INTERNET` 旁加入 `REQUEST_INSTALL_PACKAGES` 与 `CAMERA`，并声明 `android.hardware.camera.any`（`required=false`）；在 `app/build.gradle.kts` 注入 CameraX 1.5.1（core / camera2 / lifecycle / view）与 `com.google.zxing:core:3.5.3`。不依赖 Google Play services / ML Kit；`tauri-plugin-android-fs` 由 Cargo 依赖自动合并其清单。
   3. 从仓库 Secrets `ANDROID_KEYSTORE_BASE64`（PKCS#12）与 `ANDROID_KEYSTORE_PASSWORD` 还原固定发布签名密钥并转换为 JKS；未配置 Secrets 时临时生成一次性 JKS 作为回退。
   4. `tauri android build --apk --target aarch64 --ci` 编译 `aarch64-linux-android` release `.so` 并打包 universal APK（仅 arm64-v8a）。
   5. `zipalign -P 16 -f 4` 对齐后由 `apksigner` 使用 v2/v3 方案签名，`apksigner verify --verbose --print-certs` 验证，再检查 `lib/arm64-v8a/*.so`、16 KB 对齐与 `aapt2 dump badging`，收集为 `CosRelight_<版本>_android-arm64.apk`。
@@ -493,22 +493,23 @@ cosrelight/
 │  ├─ screenshots/                       # README 与文档截图
 │  └─ icon.png
 ├─ scripts/make_icons.py                 # 应用图标生成脚本（Pillow + numpy）
-├─ android-patch/UpdaterPlugin.kt        # CI 注入 Android 工程的安装 APK / 打开链接原生插件
+├─ android-patch/
+│  ├─ UpdaterPlugin.kt                   # CI 注入：安装 APK / 打开链接原生插件
+│  └─ QrScannerPlugin.kt                 # CI 注入：CameraX + ZXing 扫码（无 Google 服务依赖）
 ├─ src-tauri/
 │  ├─ Cargo.toml
 │  ├─ tauri.conf.json                    # 窗口、bundle（NSIS/MSI）、图标
-│  ├─ capabilities/
-│  │  ├─ default.json                    # 桌面端默认权限
-│  │  └─ mobile.json                     # Android 扫码插件权限（仅 android 平台）
+│  ├─ capabilities/default.json          # 桌面端默认权限
 │  ├─ icons/
 │  └─ src/
 │     ├─ main.rs / lib.rs                # 入口（含 --apply-update 助手）、AppState、命令与插件注册
-│     ├─ commands.rs                     # 导入、队列、选项、参考图、精修、候选切换、二维码、更新、打开目录等命令
+│     ├─ commands.rs                     # 导入、队列、选项、参考图、精修、候选切换、二维码、更新、扫码等命令
 │     ├─ newapi.rs                       # New API Images / Chat / Models、参考图双图上传与回退、逐张候选
 │     ├─ bailian.rs                      # 阿里云百炼多模态生成、参考图多图、多候选、模型探测与解析
 │     ├─ presets.rs                      # 四套方案、高P 双方向、参考图说明段、百炼中文精简提示词
 │     ├─ updater.rs                      # GitHub Release 检查、版本比较、资产选择、SHA-256、下载与 Windows 助手
 │     ├─ config_qr.rs                    # 配置二维码载荷序列化、SVG 生成、校验与导入
+│     ├─ qr_scanner.rs                   # Android 扫码插件桥接（run_mobile_plugin_async + 错误映射）
 │     ├─ logging.rs                      # 交互日志脱敏、持久化、轮转与 Tauri 事件推送
 │     ├─ image_ops.rs                    # EXIF 方向、裁切、拉近人物、缩放、编码、预览、Base64
 │     ├─ raw_ops.rs                      # 相机 RAW 扩展名、rawler 显影、统一导入解码
@@ -523,7 +524,7 @@ cosrelight/
 
 ### 关键实现说明
 
-- **Rust 后端命令**：`get_bootstrap`、`save_settings`、`test_connection`、`list_models`、`pick_images`、`pick_reference_image`、`pick_output_dir`、`import_images`、`update_photo_options`、`set_photo_reference`、`clear_photo_reference`、`copy_reference`、`remove_photo`、`clear_library`、`get_photo_preview`、`begin_batch`、`cancel_batch`、`retouch_photo`、`select_candidate`、`open_output_dir`、`open_file_location`、`clear_logs`、`check_github_update`、`download_and_install_update`、`open_update_page`、`generate_config_qr`、`import_config_from_qr`。
+- **Rust 后端命令**：`get_bootstrap`、`save_settings`、`test_connection`、`list_models`、`pick_images`、`pick_reference_image`、`pick_output_dir`、`import_images`、`update_photo_options`、`set_photo_reference`、`clear_photo_reference`、`copy_reference`、`remove_photo`、`clear_library`、`get_photo_preview`、`begin_batch`、`cancel_batch`、`retouch_photo`、`select_candidate`、`open_output_dir`、`open_file_location`、`clear_logs`、`check_github_update`、`download_and_install_update`、`open_update_page`、`generate_config_qr`、`import_config_from_qr`、`scan_qr`。
 - **精修流水线**（`commands::run_retouch`）：
   1. 读取工作副本（普通图片解码 / 相机 RAW 显影）并按方向元数据摆正；
   2. 按所选画幅先裁切（非原幅）得到同裁剪基准；若开启「拉近人物」，再以裁切重心为纵向锚点裁出约 85% 窗口并放大约 18%；
@@ -535,11 +536,11 @@ cosrelight/
   8. 写入 `candidates` 列表与 `versions` 历史（含 `referenceName`），默认选中候选 1；生成候选缩略图并刷新同裁剪「原图 / 成片」预览；
   9. `select_candidate` 根据点选结果重新生成 after 预览与缩略图，更新 `selectedCandidate`、`outputPath`、尺寸并落盘。
 - **参考图存储**：`set_photo_reference` 将选中图片解码、摆正、限制长边 2048 并编码为 JPEG 存入 `references/{uuid}.jpg`，生成 `previews/reference_{stem}_thumb.jpg`；同步多张照片共享同一 blob，`gc_reference_files` 只清理不再被任何照片引用的 blob 与缩略图。
-- **自更新**：`updater.rs` 用 `reqwest` 读取 GitHub API、`sha2` 校验 `digest`、`qrcode` 生成配置二维码；Windows 下载 NSIS 安装包后由 `lib.rs::run_update_helper`（`main.rs` 拦截 `--apply-update`）等待父进程退出、执行 `/S` 安装并重新启动；Android 通过注入的 `UpdaterPlugin` 使用 `FileProvider` 打开系统安装器，通过 `capabilities/mobile.json` 授权官方扫码插件。
+- **自更新与扫码**：`updater.rs` 用 `reqwest` 读取 GitHub API、`sha2` 校验 `digest`；`config_qr.rs` 用 `qrcode` 生成配置二维码；Windows 下载 NSIS 安装包后由 `lib.rs::run_update_helper`（`main.rs` 拦截 `--apply-update`）等待父进程退出、执行 `/S` 安装并重新启动；Android 通过注入的 `UpdaterPlugin` 使用 `FileProvider` 打开系统安装器，通过注入的 `QrScannerPlugin`（CameraX + ZXing，无 Google 服务依赖）提供相机预览与 QR 解码；`qr_scanner.rs` 用 `run_mobile_plugin_async("scanQr")` 调用并把取消 / 权限 / 相机错误映射为中文提示。
 - **双平台与凭据**：`config.rs` 保存 `provider`、两套 Base URL / 模型与分平台 fallback；Windows 下 `keyring` 仅在 release 构建写入 `CosRelight.newapi` / `CosRelight.bailian`（单元测试使用内存 fallback，不触碰真实凭据），Android/Linux 直接使用应用私有配置 fallback；`store_api_key_for` 供二维码导入按平台分别写入。
 - **RAW 输入**：`raw_ops.rs` 提供 `RAW_EXTENSIONS`、`is_raw_image`、`picker_extensions` 与 `decode_raw_to_image`；`import_one`、`ensure_before_preview`、`run_retouch` 统一通过 `load_input_normalized` 取图，普通图片走 `image` + EXIF，相机 RAW 走 `rawler`（白平衡、去马赛克、色彩校准、sRGB、方向元数据）。Windows 的 `pick_images` 使用 `rfd` 文件对话框并共用同一扩展名列表；Android 使用 `tauri-plugin-android-fs` 选择并复制内容 URI 到 `picked/` 缓存。
 - **候选缩略图**：`library.rs` 管理 `{id}_cand_{i}_thumb.jpg`；候选 `thumb` 是瞬时 data URL，写入 `library.json` 前会被剥离，`get_bootstrap` 与 `select_candidate` 时重新附加。
-- **Android 入口**：`lib.rs` 按 `cfg(target_os = "android")` 注册 `tauri-plugin-android-fs`、`tauri-plugin-barcode-scanner` 与自更新的 `cos-updater` 插件；`AppState::new` 在 Android 上使用应用专属外部 `Pictures/CosRelight` 作为默认成片目录，并在启动时清理中断导入遗留的 `picked/` 缓存。
+- **Android 入口**：`lib.rs` 按 `cfg(target_os = "android")` 注册 `tauri-plugin-android-fs`、自更新的 `cos-updater` 插件与扫码的 `cos-qr` 插件；`AppState::new` 在 Android 上使用应用专属外部 `Pictures/CosRelight` 作为默认成片目录，并在启动时清理中断导入遗留的 `picked/` 缓存。
 - **日志事件**：`cosrelight-log` 由 Tauri `Emitter` 广播；前端 `window.__TAURI__.event.listen` 接收并实时插入抽屉；浏览器预览模式由 `ui/mock.js` 的 `onLog` 回调模拟同一结构。
 - **隐私脱敏**：`logging::sanitize_log_text` 在写入/广播前把 URL 与 `sk-` 令牌替换为占位符；前端 `redactLogText` 再次处理历史日志与复制文本；`reqwest` 原始错误不再拼入用户可见消息。
 - **取消**：前端「停止」调用 `cancel_batch` 设置原子标记；Rust 侧在发送请求时使用 `tokio::select!` 轮询标记（约 120ms），命中后立即丢弃在途请求并返回取消标记；当前照片恢复为待修，批量循环停止。

@@ -60,6 +60,7 @@ class QrScannerPlugin(private val activity: Activity) : Plugin(activity) {
   private var previewView: PreviewView? = null
   private var cameraProvider: ProcessCameraProvider? = null
   private var analysisExecutor: ExecutorService? = null
+  private var lastDecodeAt = 0L
   private val mainHandler = Handler(Looper.getMainLooper())
   private val qrReader = QRCodeReader()
   private val decodeHints: Map<DecodeHintType, Any> = mapOf(
@@ -167,6 +168,7 @@ class QrScannerPlugin(private val activity: Activity) : Plugin(activity) {
 
       overlay = container
       previewView = preview
+      lastDecodeAt = 0L
       parent.addView(container)
 
       val future = ProcessCameraProvider.getInstance(activity)
@@ -249,6 +251,12 @@ class QrScannerPlugin(private val activity: Activity) : Plugin(activity) {
       image.close()
       return
     }
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastDecodeAt < 80) {
+      image.close()
+      return
+    }
+    lastDecodeAt = now
     try {
       val text = decodeQr(image)
       if (!text.isNullOrEmpty()) {
