@@ -12,7 +12,7 @@
 
 CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/yeliannaa/natural-shaping) 的 Cosplay 修图方法论：**先定本轮目标与保护点，再做自然精修或高 P，最后用同裁剪对照验收**。它把「审片 → 方案 → 精修 → 验收」做成了可在 Windows 与 Android 上批量执行的工作流：既可以通过 **New API** 接入你自己的网关与外部图像大模型（GPT Image、Gemini 图像模型、Qwen-Image-Edit、SeedEdit、Flux Kontext 等），也可以直接选择 **阿里云百炼** 平台调用千问图像模型（qwen-image-3.0-pro / 2.0-pro 等）。
 
-高P 提供两种方向：**CG 电影感（默认）** 以参考照片中人物的脸为身份依据，把原片转成写实三维 CG 动画电影剧照——通透瓷肌、大眼双眼皮与成束睫毛、略挺鼻梁、清晰水光唇、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深；**无底线美颜** 则按摄影师明确授权，放开脸型与身材比例进行极致重塑。v0.3.0 新增 **「拉近人物 · 放大主体」** 选项（先裁近人物再送修，同裁剪对比依然成立）与 **多候选成片**（默认一次输出 2 张，可选 1–6 张，生成后在画面下方点选最满意的一张）。**v0.4.0** 新增：**参考图送修**（可选附加一张风格参考图，只参考色调、光影、妆感与成片质感，人物、服装、姿态与背景仍以原片为准）、**检查 GitHub 更新并一键下载安装**，以及 **桌面配置二维码 → Android 扫码导入**（手动生成，不在主界面展示地址）。**v0.4.1** 修复 Android 扫码闪退：移除依赖 Google Play services 的官方扫码插件，改为自包含 CameraX + ZXing 实现。界面右上角「日志」实时显示与大模型的交互过程；主界面不展示你的服务地址。
+高P 提供两种方向：**CG 电影感（默认）** 以参考照片中人物的脸为身份依据，把原片转成写实三维 CG 动画电影剧照——通透瓷肌、大眼双眼皮与成束睫毛、略挺鼻梁、清晰水光唇、PBR 次表面散射皮肤、分束发光发丝、85mm 浅景深；**无底线美颜** 则按摄影师明确授权，放开脸型与身材比例进行极致重塑。v0.3.0 新增 **「拉近人物 · 放大主体」** 选项（先裁近人物再送修，同裁剪对比依然成立）与 **多候选成片**（默认一次输出 2 张，可选 1–6 张，生成后在画面下方点选最满意的一张）。**v0.4.0** 新增：**参考图送修**（可选附加一张风格参考图，只参考色调、光影、妆感与成片质感，人物、服装、姿态与背景仍以原片为准）、**检查 GitHub 更新并一键下载安装**，以及 **桌面配置二维码 → Android 扫码导入**（手动生成，不在主界面展示地址）。**v0.4.1** 修复 Android 扫码闪退：移除依赖 Google Play services 的官方扫码插件，改为自包含 CameraX + ZXing 实现。**v0.4.2** 修复 Windows 应用内自动更新在替换已安装 exe 时无法自动重新启动的问题（助手改为从缓存副本运行），并在启动时清理更新缓存。界面右上角「日志」实时显示与大模型的交互过程；主界面不展示你的服务地址。
 
 ---
 
@@ -170,13 +170,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 - **测试连接**：只读模型列表验证 Key，不生成图片、不消耗生图额度；当前模型不在列表但属于内置百炼图像模型时仍提示可用。
 - **与 New API 配置互不覆盖**：两个平台各自保存 Base URL、模型与 Key（Windows 凭据管理器分别为 `CosRelight.newapi` 与 `CosRelight.bailian`；Android/Linux 为 `api_key_fallback` 与 `api_key_fallback_bailian`）。在设置里切换平台会载入各自保存的值，未保存的草稿在本次弹窗内切换时也会保留。
 
-### Android ARM64（v0.3.0 / v0.4.0 扫码与更新 / v0.4.1 扫码修复）
+### Android ARM64（v0.3.0 / v0.4.0 扫码与更新 / v0.4.1–v0.4.2 扫码修复）
 
 | 手机修图台（390×844） | 手机 · 参考图卡片 | 手机 · 扫码导入配置 |
 | --- | --- | --- |
 | ![手机修图台](docs/screenshots/mobile-studio.png) | ![手机参考图](docs/screenshots/mobile-reference.png) | ![手机扫码导入](docs/screenshots/mobile-settings-transfer.png) |
 
-- **构建产物**：`CosRelight_0.4.1_android-arm64.apk`，仅包含 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37，`versionName 0.4.1`、`versionCode 4001`；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。原生库为 `lib/arm64-v8a/libcosrelight_lib.so` 以及 CameraX 1.5.1 自带的 `libimage_processing_util_jni.so` / `libsurface_util_jni.so`（均仅 `arm64-v8a`；v0.4.1 已移除 ML Kit / Play Services 依赖，扫码使用 CameraX + ZXing core 纯 Java/Kotlin 实现）。
+- **构建产物**：`CosRelight_0.4.2_android-arm64.apk`，仅包含 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37，`versionName 0.4.2`、`versionCode 4002`；由 GitHub Actions 的 `ubuntu-latest` 任务使用 Android SDK / NDK 27 + Tauri 2 Android 工具链构建，`zipalign -P 16` 做 16 KB 页对齐后由 `apksigner` 签名（APK Signature Scheme v2 + v3 验证通过）。原生库为 `lib/arm64-v8a/libcosrelight_lib.so` 以及 CameraX 1.5.1 自带的 `libimage_processing_util_jni.so` / `libsurface_util_jni.so`（均仅 `arm64-v8a`；v0.4.1 已移除 ML Kit / Play Services 依赖，扫码使用 CameraX + ZXing core 纯 Java/Kotlin 实现）。
 - **权限说明（无短信；v0.4.1 仅网络 + 相机 + 安装更新）**：用 `androguard` 解析发布 APK 的实际合并清单，权限为：
   - `android.permission.INTERNET`：访问 New API / 阿里云百炼 / GitHub Release；
   - `android.permission.REQUEST_INSTALL_PACKAGES`：用于应用内更新下载 APK 后打开系统安装器（首次需在系统设置允许「安装未知应用」）；
@@ -340,13 +340,13 @@ CosRelight 参考了开源项目 [yeliannaa/natural-shaping](https://github.com/
 
 **Windows x64**
 
-- `CosRelight_0.4.1_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面；也是应用内自动更新的安装包格式。
-- `CosRelight_0.4.1_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
-- `CosRelight_0.4.1_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
+- `CosRelight_0.4.2_x64-setup.exe`（**NSIS 安装包，推荐**）：当前用户安装，无需管理员权限，安装 WebView2 引导与简体中文界面；也是应用内自动更新的安装包格式。
+- `CosRelight_0.4.2_x64_zh-CN.msi`：MSI 安装包，适合需要 MSI 分发的场景。
+- `CosRelight_0.4.2_x64_portable.exe`：免安装便携版，需要系统已安装 WebView2 Runtime。
 
 **Android ARM64**
 
-- `CosRelight_0.4.1_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。扫码导入配置需要相机权限（v0.4.1 起无需 Google 服务），应用内更新需要允许「安装未知应用」。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
+- `CosRelight_0.4.2_android-arm64.apk`：仅 `arm64-v8a`，最低 Android 7.0（API 24），targetSdk 37。下载到手机后允许「安装未知应用」并安装；首次启动无需额外存储权限。成片保存在应用专属目录，可在应用内「作品库」查看。扫码导入配置需要相机权限（v0.4.1 起无需 Google 服务），应用内更新需要允许「安装未知应用」。release 版本禁止明文 HTTP，请配置 HTTPS 的 New API 网关或阿里云百炼地址。
 
 Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或阿里云百炼；检查更新还需要能访问 GitHub。Windows 安装包未做商业代码签名，首次运行如出现 SmartScreen 提示请核对下载来源与 SHA-256 后选择「仍要运行」。Android APK 使用仓库固定的发布签名密钥签名（v2 + v3 方案验证通过），首次安装同样需要确认系统未知来源提示。
 
@@ -400,6 +400,10 @@ Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或�
 
 ### 验证记录
 
+- **v0.4.2 Windows 应用内自动更新重启修复验证**：
+  - **真实应用内更新实测（v0.4.0 → GitHub v0.4.1）**：在安装的 v0.4.0 上执行「检查更新 → 立即下载并更新」，实际从 GitHub Release 下载 `CosRelight_0.4.1_x64-setup.exe`（5.4 MB），核对 GitHub 公布的 SHA-256 通过后由隐藏助手静默安装；安装后 exe 版本与注册表均变为 `0.4.1`，`config.json`、凭据与队列数据在测试前后按字节恢复一致。该实测同时暴露出 **v0.4.0/v0.4.1 的助手从已被 NSIS 覆盖的安装 exe 自身运行**，导致安装完成后无法自动重启（且临时安装包可能残留在缓存目录）。
+  - **v0.4.2 修复**：`spawn_windows_update_helper` 先把当前 exe 复制为缓存目录的 `CosRelightUpdateHelper.exe`，由副本执行 `--apply-update`；主程序退出增加 `app.exit(0)` 后的强制退出兜底；助手安装成功后重试清理安装包并重试启动 `relaunch` 路径；应用启动时清理上次更新遗留的缓存文件。用已安装 exe 的副本 + 0.4.1 安装包直接实测修复后的助手：约 5 秒内自动启动更新后的应用（Responding=True）、安装包被删除、助手退出码 0。由于旧版 v0.4.0/v0.4.1 仍携带旧助手，**从 v0.4.0/v0.4.1 应用内升级到 v0.4.2 时可能仍需手动重新打开一次应用**；升级到 v0.4.2 之后的未来版本将正常自动重启。
+  - **GitHub Actions**：Windows `cargo test --lib` **62 项全部通过**；Windows 与 Android v0.4.2 安装包 / APK 构建、v2+v3 签名、16 KB 对齐全部通过。
 - **v0.4.1 Android 扫码闪退修复验证**：
   - **原因与修复**：v0.4.0 的官方 `tauri-plugin-barcode-scanner 2.5.3` 依赖 `com.google.android.gms:play-services-mlkit-barcode-scanning`（需要 Google Play services 动态下载条码模型），在缺少 Google 服务的手机上点击扫码时会在初始化识别器阶段闪退。v0.4.1 移除该 Cargo 依赖、`capabilities/mobile.json` 与官方插件注册，改为 CI 注入的自包含 `android-patch/QrScannerPlugin.kt`（CameraX 1.5.1 + ZXing core 3.5.3，纯 Java/Kotlin）；Rust 新增 `qr_scanner.rs` 与 `scan_qr` 命令，原生插件内部处理相机权限、全屏预览 + 取消按钮、Y 平面亮度下采样与旋转、ZXing QR 解码（约 80ms 节流），所有错误/取消/权限拒绝均以 `invoke.reject` 返回中文提示。
   - **GitHub Actions**：Windows `cargo test --lib` **62 项全部通过**（新增扫码错误映射单测）；NSIS / MSI / portable 构建成功。Android 任务成功编译 Rust 与 `UpdaterPlugin.kt` / `QrScannerPlugin.kt`，签名（v2 + v3）、16 KB 对齐与校验通过。用 `androguard` 解析实际 APK：`package com.songxwn.cosrelight`、`versionName 0.4.1`、`versionCode 4001`、`minSdk 24`、`targetSdk 37`，仅 `arm64-v8a`；权限仅为 `CAMERA`、`INTERNET`、`REQUEST_INSTALL_PACKAGES` 与 AndroidX 签名级内部权限（已无 `VIBRATE`、`ACCESS_NETWORK_STATE`，**仍无任何短信 / 联系人 / 存储 / 定位权限**）；`android.hardware.camera.any` 标记为 `required=false`；DEX 中确认存在 `QrScannerPlugin` 与 `UpdaterPlugin`，且不再包含 `barcodescanner` / `mlkit` 插件；原生库为 `libcosrelight_lib.so` 与 CameraX 自带的 `libimage_processing_util_jni.so` / `libsurface_util_jni.so`。
@@ -418,7 +422,7 @@ Windows 系统要求：Windows 10 / 11 x64；可访问你的 New API 服务或�
     - **更新检查**：真实应用调用 `check_github_update` 成功读取公开最新 Release（发布前为 v0.3.1），返回 `currentVersion=0.4.0`、`hasUpdate=false`；发布 v0.4.0 后自动检查应返回最新版本为 0.4.0 且无更新。
     - **日志隐私**：交互日志包含参考图、双图上传、回退与重试等记录，全程不含 `sk-` 测试 Key、`127.0.0.1`、`localhost`、`8790/8791`；`config.json` 与 `library.json` 不含明文 Key，`library.json` 不含预览 data URL；`referenceThumb` 在启动时由磁盘重新附加。
   - **Windows 自更新助手实测**：以测试用父进程 PID 调用 `cosrelight.exe --apply-update <CosRelight_0.4.0_x64-setup.exe> <pid> <relaunch>`，助手等待父进程退出后静默运行 NSIS 安装（`/S`），将本机已安装版本从 `0.3.1` 升级为 `0.4.0`、删除临时安装包并自动重新启动应用，助手退出码 0；注册表卸载项显示 `CosRelight 0.4.0`。
-  - **边界**：当前没有 v0.4.1 可供真实点击触发「检查更新 → 下载 → 安装」全链路，因此真实网络仅验证了 GitHub Release 读取与助手静默安装/重启；下载、SHA-256 校验、资产选择由 Rust 单元测试覆盖，UI 进度与 Android 安装流程由浏览器 mock 覆盖。Android 的相机扫码（CameraX + ML Kit）、系统 APK 安装器与实体设备 WebView 运行仍未在真机上验证。
+  - **边界**：发布 v0.4.0 时暂无更新版本可供点击验证完整下载链路（该链路的真实测试见上方 v0.4.2 记录）；下载、SHA-256 校验、资产选择由 Rust 单元测试覆盖，UI 进度与 Android 安装流程由浏览器 mock 覆盖。Android 的相机扫码（CameraX + ZXing）与系统 APK 安装器已编译进 v0.4.1/v0.4.2 APK，但仍未在实体设备上实扫验证。
 - **v0.3.1 Android 设置页返回修复验证**：
   - 移动视口（390×844 与 360×640，触摸）**18 项回归检查全部通过**：设置弹层底边位于底部导航之上（弹层 776 px < 导航顶 779 px），底部导航保持最上层可点；点「修图台 / 作品库 / 指南」Tab 或再次点「设置」可关闭设置并切换页面；修改后校验通过的设置会随导航离开自动保存，校验失败（切到百炼未填 Key）的草稿在通过底部导航或系统返回离开时会提示并放弃，不阻塞返回；`history.back()` 系统返回可关闭设置与确认弹窗且页面不跳转；弹层关闭后 History 哨兵正确清理（反复开关不增长历史）；360×640 短屏下 X、关闭按钮、底部导航均在可视区且可点。
   - 权限核对：用 `androguard` 解析发布 APK 的二进制 `AndroidManifest.xml`，权限仅为 `android.permission.INTERNET` 与 AndroidX 签名级 `com.songxwn.cosrelight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`；无 `SEND_SMS` / `READ_SMS` / `RECEIVE_SMS` 或任何短信相关组件。
