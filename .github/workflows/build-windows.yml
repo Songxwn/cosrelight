@@ -54,7 +54,7 @@ jobs:
           $target = 'src-tauri\target\x86_64-pc-windows-msvc\release'
           Get-ChildItem "$target\bundle\nsis\*-setup.exe" | Copy-Item -Destination dist
           Get-ChildItem "$target\bundle\msi\*.msi" | Copy-Item -Destination dist
-          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.4.1_x64_portable.exe"
+          Copy-Item "$target\cosrelight.exe" "dist\CosRelight_0.4.2_x64_portable.exe"
           Get-ChildItem dist | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
       - name: Upload Windows installers as workflow artifact
@@ -221,7 +221,7 @@ jobs:
           # 16 KB page alignment for native libraries (Android 15+ requirement),
           # then 4-byte alignment for the rest of the archive entries.
           "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/signing/aligned.apk"
-          OUT="dist/CosRelight_0.4.1_android-arm64.apk"
+          OUT="dist/CosRelight_0.4.2_android-arm64.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_PATH" --ks-type JKS --ks-key-alias "$KEYSTORE_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" \

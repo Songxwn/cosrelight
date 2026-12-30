@@ -46,6 +46,21 @@ impl AppState {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("无法创建数据目录 {}: {e}", dir.display()))?;
         }
+        // Best-effort cleanup of the updater cache from a previous session
+        // (downloaded installers and the temporary update-helper copy). Running
+        // app instances never need those files after an update completes.
+        #[cfg(target_os = "windows")]
+        if let Ok(cache_dir) = app.path().app_cache_dir() {
+            let updates_dir = cache_dir.join("updates");
+            if let Ok(entries) = std::fs::read_dir(&updates_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+        }
         // On Android, exports go to the app-specific external Pictures directory
         // (`Android/data/<package>/files/Pictures/CosRelight`), which needs no
         // runtime storage permission and is reachable over USB / file managers.

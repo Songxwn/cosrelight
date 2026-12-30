@@ -396,7 +396,7 @@ async fn download_asset(
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_windows_update_helper(installer: &Path) -> Result<(), String> {
+fn spawn_windows_update_helper(app: &AppHandle, installer: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
@@ -413,7 +413,22 @@ fn spawn_windows_update_helper(installer: &Path) -> Result<(), String> {
         })
         .filter(|path| path.is_file())
         .unwrap_or_else(|| current.clone());
-    let mut command = std::process::Command::new(&current);
+    // The installed executable is the very file the NSIS installer replaces.
+    // Run the helper from a separate copy so the target exe is not locked by
+    // the helper process while NSIS installs and so the relaunch can start
+    // immediately afterwards.
+    let dir = cache_updates_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建更新助手目录：{e}"))?;
+    let helper = dir.join("CosRelightUpdateHelper.exe");
+    let helper_path = if helper != current {
+        match fs::copy(&current, &helper) {
+            Ok(_) => helper,
+            Err(_) => current.clone(),
+        }
+    } else {
+        current.clone()
+    };
+    let mut command = std::process::Command::new(&helper_path);
     command
         .arg("--apply-update")
         .arg(installer)
@@ -478,11 +493,16 @@ pub async fn download_and_install(
             "正在退出应用并启动静默安装，完成后会自动重新打开…",
             Some(&version),
         );
-        spawn_windows_update_helper(&dest)?;
+        spawn_windows_update_helper(app, &dest)?;
         let exit_app = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(900));
+            std::thread::sleep(Duration::from_millis(800));
             exit_app.exit(0);
+            // AppHandle::exit normally terminates the process. If a debugger or
+            // WebView2 remote-debugging attachment keeps it alive, make sure the
+            // helper is never left waiting for the old process.
+            std::thread::sleep(Duration::from_millis(1500));
+            std::process::exit(0);
         });
         Ok(UpdateInstallResult {
             status: "restarting".to_string(),
@@ -571,7 +591,7 @@ pub fn run_update_helper(installer: &str, parent_pid: &str, relaunch: &str) -> i
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let pid = parent_pid.parse::<u32>().unwrap_or(0);
         let script = format!(
-            "Wait-Process -Id {pid} -Timeout 40 -ErrorAction SilentlyContinue"
+            "Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue"
         );
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -581,10 +601,22 @@ pub fn run_update_helper(installer: &str, parent_pid: &str, relaunch: &str) -> i
         let status = std::process::Command::new(installer).arg("/S").status();
         let succeeded = matches!(&status, Ok(exit) if exit.success());
         if succeeded {
-            let _ = std::fs::remove_file(installer);
-            std::thread::sleep(Duration::from_millis(900));
+            // NSIS can briefly keep the setup file open after returning; retry
+            // cleanup and make the relaunch resilient instead of silently failing.
+            for _ in 0..6 {
+                if std::fs::remove_file(installer).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            std::thread::sleep(Duration::from_millis(1000));
             if !relaunch.is_empty() {
-                let _ = std::process::Command::new(relaunch).spawn();
+                for _ in 0..5 {
+                    if std::process::Command::new(relaunch).spawn().is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(700));
+                }
             }
             0
         } else {

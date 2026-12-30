@@ -287,7 +287,7 @@
   const initialSync = storageGet("cosrelight.syncAll");
 
   const state = {
-    version: "0.4.1",
+    version: "0.4.2",
     platform: "windows",
     settings: null,
     presets: [],
@@ -652,7 +652,7 @@
     const count = $("#sessionCount");
     if (count) count.textContent = `${state.photos.length} 张`;
     const version = $("#railVersion");
-    if (version) version.textContent = `v${state.version || "0.4.1"}`;
+    if (version) version.textContent = `v${state.version || "0.4.2"}`;
     updateNavBadges();
     updateLogButton();
     updateTopbarButton();
@@ -3883,7 +3883,7 @@
     }
     try {
       const data = await invoke("get_bootstrap");
-      state.version = (data && data.version) || "0.4.1";
+      state.version = (data && data.version) || "0.4.2";
       state.platform = (data && data.platform) || "windows";
       document.body.classList.toggle("platform-android", state.platform === "android");
       state.settings = (data && data.settings) || null;

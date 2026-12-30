@@ -348,7 +348,7 @@
       settings.hasApiKey = settings.provider === "bailian" ? !!settings.hasApiKeyBailian : !!settings.hasApiKeyNewapi;
       settings.apiRoot = settings.provider === "bailian" ? bailianEndpoint(settings.bailianBaseUrl) : apiRoot(settings.baseUrl);
       return {
-        version: "0.4.1",
+        version: "0.4.2",
         platform: mockPlatform(),
         settings: { ...settings },
         presets: PRESETS,
@@ -801,13 +801,13 @@
     async check_github_update() {
       await delay(420);
       const base = {
-        currentVersion: "0.4.1",
-        latestVersion: "0.4.1",
+        currentVersion: "0.4.2",
+        latestVersion: "0.4.2",
         hasUpdate: false,
-        releaseName: "CosRelight 漫修 v0.4.1",
+        releaseName: "CosRelight 漫修 v0.4.2",
         releaseNotes: "",
-        publishedAt: "2026-12-30T05:00:00Z",
-        htmlUrl: "https://github.com/Songxwn/cosrelight/releases/tag/v0.4.1",
+        publishedAt: "2026-12-31T05:00:00Z",
+        htmlUrl: "https://github.com/Songxwn/cosrelight/releases/tag/v0.4.2",
         assetName: "",
         assetSize: 0,
         sha256: "",
